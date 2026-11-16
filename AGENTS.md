@@ -105,7 +105,7 @@ Markdown files (`01_*.md` through `11_*.md`) — "阿狼投资体系" methodolog
 | `AI_PROVIDER` | `Codex` | `Codex` / `openai` / `gemini` |
 | `CLAUDE_API_KEY` / `CLAUDE_MODEL` / `CLAUDE_BASE_URL` | — | Codex config |
 | `OPENAI_API_KEY` / `OPENAI_MODEL` / `OPENAI_BASE_URL` | — | OpenAI / DeepSeek / Ollama config |
-| `OPENAI_MAX_TOKENS` | `16384` | max_tokens for OpenAI-compatible APIs |
+| `OPENAI_MAX_TOKENS` | `16384` | Output token budget for OpenAI-compatible APIs |
 | `GEMINI_API_KEY` / `GEMINI_MODEL` | — | Gemini config |
 
 ## Tool Use Architecture

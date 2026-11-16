@@ -13,7 +13,7 @@ dependencies = [
     "uvicorn>=0.41.0",
     "python-multipart",
     "anthropic>=0.40.0",
-    "openai>=1.50.0",
+    "openai>=2.32.0",
     "google-generativeai>=0.8.0",
     "httpx[socks]>=0.28.1",
     "mcp>=1.30,<2",

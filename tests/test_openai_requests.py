@@ -1,0 +1,106 @@
+"""通过本地 HTTP 替身检查实际发出的 OpenAI 请求，不使用线上凭据。"""
+import json
+import unittest
+from unittest.mock import patch
+
+import httpx
+from openai import BadRequestError, OpenAI
+
+from services import ai
+
+
+CHAT_REPLY = {"choices": [{"finish_reason": "stop", "message": {"role": "assistant", "content": "完成"}}]}
+CALL = {"type": "function_call", "id": "fc_1", "call_id": "call_1",
+        "name": "get_moneyflow", "arguments": '{"code":"600000"}'}
+REASONING = {"type": "reasoning", "id": "rs_1", "summary": [], "encrypted_content": "opaque"}
+TEXT = {"type": "message", "role": "assistant", "content": [
+    {"type": "output_text", "text": "分析完成", "annotations": []}]}
+
+
+class OpenAIRequestTests(unittest.TestCase):
+    def setUp(self):
+        self.requests = []
+        self.replies = []
+
+        def respond(request):
+            self.requests.append((request.url.path, json.loads(request.content)))
+            status, body = self.replies.pop(0)
+            return httpx.Response(status, json=body)
+
+        client = OpenAI(api_key="test", base_url="https://test.invalid/v1",
+                        http_client=httpx.Client(transport=httpx.MockTransport(respond)))
+        self.addCleanup(client.close)
+        for p in (patch.object(ai, "_make_openai_client", return_value=client),
+                  patch.multiple(ai._cfg, AI_PROVIDER="openai", OPENAI_MODEL="gpt-6.1-sol",
+                                 OPENAI_MAX_TOKENS=321)):
+            p.start()
+            self.addCleanup(p.stop)
+
+    def test_simple_sol_chat_uses_completion_limit(self):
+        self.replies.append((200, CHAT_REPLY))
+        self.assertEqual(ai.call_ai_model("规则", "分析"), "完成")
+        [(path, body)] = self.requests
+        self.assertEqual(path, "/v1/chat/completions")
+        self.assertEqual(body["max_completion_tokens"], 321)
+        self.assertNotIn("max_tokens", body)
+
+    def test_sol_tool_roundtrip_sync_and_streaming(self):
+        messages = [{"role": "assistant", "content": "上轮结论"}, {"role": "user", "content": "再分析"}]
+        for stream in (False, True):
+            with self.subTest(stream=stream), patch.object(ai, "execute_tool", return_value="行情数据") as tool:
+                self.requests.clear()
+                self.replies.extend((200, {"status": "completed", "output": output})
+                                    for output in ([REASONING, CALL], [TEXT]))
+                if stream:
+                    events = list(ai.call_ai_model_streaming("规则", messages))
+                    self.assertEqual(events[-1], ("done", "分析完成"))
+                    self.assertEqual("".join(t for k, t in events if k == "token"), "分析完成")
+                else:
+                    self.assertEqual(ai.call_ai_model_with_tools("规则", "再分析"), "分析完成")
+                tool.assert_called_once_with("get_moneyflow", {"code": "600000"})
+                self.assertEqual([path for path, _ in self.requests], ["/v1/responses"] * 2)
+                first, second = (body for _, body in self.requests)
+                if stream:
+                    self.assertEqual(first["input"], messages)
+                for body in (first, second):
+                    self.assertEqual(body["max_output_tokens"], 321)
+                    self.assertFalse(body["store"])
+                    self.assertEqual(body["instructions"], "规则")
+                    self.assertIn("get_moneyflow", [tool["name"] for tool in body["tools"]])
+                self.assertEqual(second["input"], first["input"] + [REASONING, CALL, {
+                    "type": "function_call_output", "call_id": "call_1", "output": "行情数据"}])
+
+    def test_incomplete_sol_response_does_not_execute_partial_call(self):
+        self.replies.append((200, {"status": "incomplete", "incomplete_details": {"reason": "max_output_tokens"},
+                                   "output": [CALL]}))
+        with patch.object(ai, "execute_tool") as tool, self.assertRaisesRegex(RuntimeError, "max_output_tokens"):
+            ai.call_ai_model_with_tools("规则", "分析")
+        tool.assert_not_called()
+
+    def test_legacy_tools_keep_chat_and_old_limit(self):
+        with patch.object(ai._cfg, "OPENAI_MODEL", "legacy"):
+            self.replies.append((200, CHAT_REPLY))
+            self.assertEqual(ai.call_ai_model_with_tools("规则", "分析"), "完成")
+        [(path, body)] = self.requests
+        self.assertEqual(path, "/v1/chat/completions")
+        self.assertEqual(body["max_tokens"], 321)
+        self.assertNotIn("max_completion_tokens", body)
+        self.assertIn("function", body["tools"][0])
+
+    def test_gateway_alias_retries_only_for_rejected_limit(self):
+        with patch.object(ai._cfg, "OPENAI_MODEL", "alias"):
+            for param in ("max_tokens", "tools"):
+                with self.subTest(param=param):
+                    self.requests.clear()
+                    self.replies.append((400, {"error": {"param": param, "code": "unsupported_parameter",
+                                                         "message": "unsupported"}}))
+                    if param == "tools":
+                        with self.assertRaises(BadRequestError):
+                            ai.call_ai_model_with_tools("规则", "分析")
+                        self.assertEqual(len(self.requests), 1)
+                    else:
+                        self.replies.append((200, CHAT_REPLY))
+                        self.assertEqual(ai.call_ai_model_with_tools("规则", "分析"), "完成")
+                        (_, first), (_, second) = self.requests
+                        self.assertEqual(first.pop("max_tokens"), second.pop("max_completion_tokens"))
+                        self.assertEqual(first, second)

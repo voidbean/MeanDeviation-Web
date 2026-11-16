@@ -3,6 +3,7 @@ services/ai.py — AI 模型调用层（支持 Claude / OpenAI / Gemini）
 包含：带工具的同步调用、流式生成、无工具调用、会话持久化
 """
 import json
+import re
 import sqlite3
 import time
 
@@ -77,6 +78,60 @@ def _make_openai_client(timeout: float = 180.0):
         import httpx
         kwargs["http_client"] = httpx.Client(proxy=_cfg.OPENAI_PROXY, timeout=timeout)
     return OpenAI(**kwargs)
+
+
+def _is_sol_61(model: str) -> bool:
+    return re.fullmatch(r"gpt-6\.1-sol(?:-\d{4}-\d{2}-\d{2})?", model) is not None
+
+
+def _openai_chat(client, **kwargs):
+    from openai import BadRequestError
+
+    model, limit = _cfg.OPENAI_MODEL, _cfg.OPENAI_MAX_TOKENS
+    create = client.chat.completions.create
+    if not _is_sol_61(model):
+        # 旧兼容服务可能只识别 max_tokens；仅在服务端明确拒绝该字段时重试。
+        try:
+            return create(model=model, max_tokens=limit, **kwargs)
+        except BadRequestError as exc:
+            if (exc.param, exc.code) != ("max_tokens", "unsupported_parameter"):
+                raise
+    return create(model=model, max_completion_tokens=limit, **kwargs)
+
+
+def _sol_tool_events(client, system_prompt, messages):
+    """Sol 的工具调用仅支持 Responses；在本次请求内传递工具与推理上下文。"""
+    history = list(messages)
+    tools = [{"type": "function", **tool["function"], "strict": False}
+             for tool in _build_openai_tools()]
+    for round_no in range(1, MAX_TOOL_ROUNDS + 1):
+        yield "progress", f"AI 第 {round_no} 轮推理中，请稍候…"
+        resp = client.responses.create(
+            model=_cfg.OPENAI_MODEL, max_output_tokens=_cfg.OPENAI_MAX_TOKENS,
+            instructions=system_prompt, input=history, tools=tools, store=False,
+            include=["reasoning.encrypted_content"],
+        )
+        if resp.status != "completed":
+            detail = resp.error or resp.incomplete_details
+            raise RuntimeError(f"AI 分析未完成（{resp.status}）：{detail}")
+        calls = [item for item in resp.output if item.type == "function_call"]
+        if not calls:
+            result = resp.output_text
+            if not result:
+                raise RuntimeError("AI 未返回分析正文")
+            for i in range(0, len(result), 4):
+                yield "token", result[i:i+4]
+            yield "done", result
+            return
+        if round_no == MAX_TOOL_ROUNDS:
+            raise RuntimeError(f"AI 达到 {MAX_TOOL_ROUNDS} 轮工具调用上限，未生成分析正文")
+        history.extend(item.to_dict() for item in resp.output)
+        for call in calls:
+            yield "progress", f"正在获取数据：{call.name}…"
+            history.append({
+                "type": "function_call_output", "call_id": call.call_id,
+                "output": execute_tool(call.name, json.loads(call.arguments)),
+            })
 
 
 # ── 会话持久化 ────────────────────────────────────────────────────────────────
@@ -162,15 +217,18 @@ def call_ai_model_with_tools(system_prompt: str, user_prompt: str) -> str:
 
     elif provider == "openai":
         client = _make_openai_client(timeout=180.0)
+        if _is_sol_61(_cfg.OPENAI_MODEL):
+            messages = [{"role": "user", "content": user_prompt}]
+            return next(text for event, text in _sol_tool_events(client, system_prompt, messages)
+                        if event == "done")
         openai_tools = _build_openai_tools()
         messages = [
             {"role": "system", "content": system_prompt},
             {"role": "user",   "content": user_prompt},
         ]
         for _round in range(MAX_TOOL_ROUNDS):
-            resp = client.chat.completions.create(
-                model=_cfg.OPENAI_MODEL,
-                max_tokens=_cfg.OPENAI_MAX_TOKENS,
+            resp = _openai_chat(
+                client,
                 tools=openai_tools,
                 messages=messages,
             )
@@ -178,7 +236,7 @@ def call_ai_model_with_tools(system_prompt: str, user_prompt: str) -> str:
             logger.info("openai tool_use round=%d finish_reason=%s", _round, choice.finish_reason)
             _log_openai_cache(f"openai tool_use round={_round}", resp)
             if choice.finish_reason == "length":
-                logger.warning("openai tool_use truncated by max_tokens=%d", _cfg.OPENAI_MAX_TOKENS)
+                logger.warning("openai tool_use truncated by OPENAI_MAX_TOKENS=%d", _cfg.OPENAI_MAX_TOKENS)
                 return choice.message.content or ""
             if choice.finish_reason == "stop":
                 return choice.message.content or ""
@@ -310,14 +368,16 @@ def call_ai_model_streaming(system_prompt: str, messages: list):
 
     elif provider == "openai":
         client = _make_openai_client(timeout=180.0)
+        if _is_sol_61(_cfg.OPENAI_MODEL):
+            yield from _sol_tool_events(client, system_prompt, messages)
+            return
         openai_tools = _build_openai_tools()
         oai_messages = [{"role": "system", "content": system_prompt}] + list(messages)
 
         for _round in range(MAX_TOOL_ROUNDS):
             yield ("progress", f"AI 第 {_round + 1} 轮推理中，请稍候…")
-            resp = client.chat.completions.create(
-                model=_cfg.OPENAI_MODEL,
-                max_tokens=_cfg.OPENAI_MAX_TOKENS,
+            resp = _openai_chat(
+                client,
                 tools=openai_tools,
                 messages=oai_messages,
             )
@@ -326,7 +386,7 @@ def call_ai_model_streaming(system_prompt: str, messages: list):
             _log_openai_cache(f"openai streaming round={_round}", resp)
 
             if choice.finish_reason == "length":
-                logger.warning("openai streaming truncated by max_tokens=%d", _cfg.OPENAI_MAX_TOKENS)
+                logger.warning("openai streaming truncated by OPENAI_MAX_TOKENS=%d", _cfg.OPENAI_MAX_TOKENS)
                 full_text = choice.message.content or ""
                 for i in range(0, len(full_text), 4):
                     yield ("token", full_text[i:i+4])
@@ -459,9 +519,8 @@ def call_ai_model(system_prompt: str, user_prompt: str) -> str:
 
     elif provider == "openai":
         client = _make_openai_client(timeout=120.0)
-        resp = client.chat.completions.create(
-            model=_cfg.OPENAI_MODEL,
-            max_tokens=_cfg.OPENAI_MAX_TOKENS,
+        resp = _openai_chat(
+            client,
             messages=[
                 {"role": "system", "content": system_prompt},
                 {"role": "user",   "content": user_prompt},

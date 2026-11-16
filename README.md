@@ -130,7 +130,7 @@ uv run python scripts/watch_notify.py --test-notification
 | `AI_PROVIDER` | `claude` | `claude` / `openai` / `gemini` |
 | `CLAUDE_API_KEY` / `CLAUDE_MODEL` / `CLAUDE_BASE_URL` | — | Claude 配置 |
 | `OPENAI_API_KEY` / `OPENAI_MODEL` / `OPENAI_BASE_URL` | — | OpenAI / DeepSeek / Ollama 配置 |
-| `OPENAI_MAX_TOKENS` | `16384` | OpenAI 兼容接口的 max_tokens |
+| `OPENAI_MAX_TOKENS` | `16384` | OpenAI 输出 token 上限；GPT-6.1 Sol 带工具分析需要网关支持 Responses API |
 | `GEMINI_API_KEY` / `GEMINI_MODEL` | — | Gemini 配置 |
 
 ## 历史数据拉取

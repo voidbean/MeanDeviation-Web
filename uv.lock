@@ -417,7 +417,7 @@ requires-dist = [
     { name = "httpx", extras = ["socks"], specifier = ">=0.28.1" },
     { name = "jinja2", specifier = ">=3.1.6" },
     { name = "mcp", specifier = ">=1.30,<2" },
-    { name = "openai", specifier = ">=1.50.0" },
+    { name = "openai", specifier = ">=2.32.0" },
     { name = "python-dotenv", specifier = ">=1.2.2" },
     { name = "python-multipart" },
     { name = "requests", specifier = ">=2.32.5" },
