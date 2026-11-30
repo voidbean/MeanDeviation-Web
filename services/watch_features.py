@@ -9,6 +9,7 @@ import sqlite3
 
 from core.watch_conditions import CONDITION_LABELS
 from services.market_context import build_market_context
+from services.watch_ma55 import read_closed_ma55
 from services.indicators import _compute_macd_from_closes
 
 
@@ -16,10 +17,15 @@ def _positive(value):
     return value is not None and math.isfinite(float(value)) and float(value) > 0
 
 
-def load_watch_context(db_path, code, trade_date):
+def load_generation_context(db_path, code, trade_date, now, target):
     conn = sqlite3.connect(db_path)
     try:
-        return build_watch_context(conn, code, trade_date)
+        conn.execute("BEGIN")  # Both sections from the same local read snapshot.
+        return {
+            "technical_context": build_watch_context(conn, code, trade_date, now=now.replace(tzinfo=None)),
+            "ma55_closed": read_closed_ma55(conn, code, now.date().isoformat(), now.strftime("%H:%M:%S"),
+                                            allow_prior_close=(target == "next" or now.weekday() < 5)),
+        }
     finally:
         conn.close()
 

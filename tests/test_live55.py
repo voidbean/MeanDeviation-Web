@@ -137,6 +137,12 @@ class RulesTests(unittest.TestCase):
         t.set("15min","11:15",2,10,99999)
         result = t.analyze("11:00")
         self.assertEqual(len(result["events"]),2)
+        recent = result["summary"]["recent_bars"]
+        self.assertEqual([r["time"][11:16] for r in recent["15min"]], ["10:30", "10:45", "11:00"])
+        self.assertEqual([r["ratio"] for r in recent["15min"]], [4, .65, 1.2])
+        self.assertEqual((recent["60min"][-1]["time"], recent["60min"][-1]["close"]),
+                         (at("10:30").strftime(em.STAMP), 10.4))
+        self.assertEqual(recent["60min"][-1]["target_ma55"], result["summary"]["ma55_60min"])
         self.assertTrue(all(e["evidence"]["vwap_side"] == "下方" for e in result["events"]))
         q = [r for r in t.rows["15min"] if r["time"].startswith(DAY) and r["time"] <= result["as_of"]]
         self.assertAlmostEqual(result["summary"]["vwap_reference"], sum(r["amount"] for r in q)/sum(r["volume"] for r in q))

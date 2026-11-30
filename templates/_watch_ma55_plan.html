@@ -1,0 +1,19 @@
+{% if plan.ma55_plan %}
+{% set note = plan.ma55_plan %}
+<div class="border-start border-warning border-3 ps-2 my-2 small">
+    <strong>55观察预案 · {{ {'60min':'60分钟波段', '15min':'15分钟做T', 'observe':'仅观察'}.get(note.basis, '仅观察') }}</strong>
+    <span class="text-muted">（不单独推送）</span>
+    <div>等待：{{ note.wait_for }}</div>
+    <div>放弃本轮：{{ note.abandon_if }}</div>
+    {% if note.basis == '15min' %}<div>做T须另核可卖旧仓；有形态不等于可以日内往返。</div>{% endif %}
+    {% set ref = note.reference %}
+    <div class="text-muted">取数于 {{ note.generated_at }}（北京时间）。
+    {% if ref %}{{ ref.source }} · 15分钟截至 {{ ref.as_of }}，MA55 {{ '%.4f'|format(ref.ma55_15min) }}；
+        60分钟截至 {{ ref.hour_as_of }}，MA55 {{ '%.4f'|format(ref.ma55_60min) }}。
+        {% if ref.daily_as_of %}日线背景 {{ ref.daily_as_of }}。{% endif %}
+        同刻分时均价 {{ '%.4f'|format(ref.vwap_reference) if ref.vwap_reference is number else '缺失' }}（仅供参考）。
+        {% if ref.as_of[:10] != plan.trade_date %}此前交易日背景，不是目标日已触发。{% endif %}
+    {% else %}没有适用的已复核55行情。{% endif %}
+    </div>
+</div>
+{% endif %}

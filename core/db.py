@@ -218,6 +218,7 @@ def init_db():
             """)
             conn.commit()
             for stmt, label in [
+                ("ALTER TABLE watch_plans ADD COLUMN ma55_plan_json TEXT", "watch_plans.ma55_plan_json"),
                 ("ALTER TABLE watch_events ADD COLUMN read_at TEXT", "watch_events.read_at"),
                 ("ALTER TABLE watch_events ADD COLUMN max_gain_pct REAL", "watch_events.max_gain_pct"),
                 ("ALTER TABLE watch_events ADD COLUMN max_drawdown_pct REAL", "watch_events.max_drawdown_pct"),
@@ -1086,7 +1087,25 @@ def save_watch_plans(plans: list[dict], trade_date: str) -> int:
         for plan in plans:
             code = str(plan.get("code", "")).strip()
             rules = (plan.get("rules") or [])[:4]
-            if not code or not rules:
+            note = plan.get("ma55_plan")
+            if not code:
+                continue
+            if note:
+                # Persist the narrative separately; attaching it to an existing live plan
+                # must not reset its rules, activation, watermarks or execution feedback.
+                changed = conn.execute("""INSERT INTO watch_plans(code,name,trade_date,status,created_at,ma55_plan_json)
+                    VALUES(?,?,?,'observe',?,?) ON CONFLICT(code,trade_date) DO UPDATE
+                    SET ma55_plan_json=excluded.ma55_plan_json WHERE watch_plans.status!='expired'""",
+                    (code, str(plan.get("name", "")), trade_date, int(time.time()),
+                     json.dumps(note, ensure_ascii=False, allow_nan=False))).rowcount
+                if not changed:
+                    continue  # Historical notes retain their original point-in-time reference.
+                count += 1
+                status = conn.execute("SELECT status FROM watch_plans WHERE code=? AND trade_date=?",
+                                      (code, trade_date)).fetchone()[0]
+                if status == "active":
+                    continue
+            if not rules:
                 continue
             protected = conn.execute("""SELECT 1 FROM watch_rules r JOIN watch_plans p ON p.id=r.plan_id
                 WHERE p.code=? AND p.trade_date=? AND (r.execution_status!='pending' OR r.snooze_until IS NOT NULL
@@ -1131,13 +1150,14 @@ def save_watch_plans(plans: list[dict], trade_date: str) -> int:
                 logger.warning("skip inconsistent watch plan code=%s breakout<=breakdown", code)
                 continue
             now = int(time.time())
+            conn.execute("SAVEPOINT replace_price_rules")
             conn.execute(
                 """INSERT INTO watch_plans(code,name,trade_date,bias,summary,status,source,raw_json,created_at)
                    VALUES(?,?,?,?,?,'draft','ai',?,?)
                    ON CONFLICT(code,trade_date) DO UPDATE SET name=excluded.name,bias=excluded.bias,
                    summary=excluded.summary,status='draft',raw_json=excluded.raw_json,created_at=excluded.created_at""",
                 (code, str(plan.get("name", "")), trade_date, str(plan.get("bias", "")),
-                 str(plan.get("summary", "")), json.dumps(plan, ensure_ascii=False), now),
+                 str(plan.get("summary", "")), json.dumps({k: v for k, v in plan.items() if k != "ma55_plan"}, ensure_ascii=False), now),
             )
             plan_id = conn.execute(
                 "SELECT id FROM watch_plans WHERE code=? AND trade_date=?", (code, trade_date)
@@ -1172,9 +1192,11 @@ def save_watch_plans(plans: list[dict], trade_date: str) -> int:
                 )
                 inserted_rules += 1
             if inserted_rules:
-                count += 1
+                count += int(not note)
             else:
-                conn.execute("DELETE FROM watch_plans WHERE id=?", (plan_id,))
+                # No usable conventional rules: retain prior rules or the new read-only note.
+                conn.execute("ROLLBACK TO replace_price_rules")
+            conn.execute("RELEASE replace_price_rules")
         conn.commit()
     finally:
         conn.close()
@@ -1183,7 +1205,7 @@ def save_watch_plans(plans: list[dict], trade_date: str) -> int:
 
 def get_watch_plans(trade_date: str | None = None) -> list[dict]:
     conn = sqlite3.connect(DB_PATH)
-    sql = "SELECT id,code,name,trade_date,bias,summary,status FROM watch_plans"
+    sql = "SELECT id,code,name,trade_date,bias,summary,status,ma55_plan_json FROM watch_plans"
     args = []
     if trade_date:
         sql += " WHERE trade_date=?"
@@ -1202,6 +1224,7 @@ def get_watch_plans(trade_date: str | None = None) -> list[dict]:
         ).fetchall()
         plans.append({"id": row[0], "code": row[1], "name": row[2], "trade_date": row[3],
                       "bias": row[4], "summary": row[5], "status": row[6],
+                      "ma55_plan": json.loads(row[7]) if row[7] else None,
                       "rules": [{"id": r[0], "type": r[1], "price": r[2], "confirmation_minutes": r[3],
                                  "priority": r[4], "message": r[5], "state": r[6], "triggered_at": r[7],
                                  "paused": bool(r[8]), "original_threshold": r[9], "revision_reason": r[10],
@@ -1239,7 +1262,7 @@ def activate_watch_plans(trade_date: str) -> int:
 def expire_watch_plans(before_date: str) -> int:
     conn = sqlite3.connect(DB_PATH)
     cur = conn.execute(
-        "UPDATE watch_plans SET status='expired' WHERE trade_date < ? AND status IN ('draft','active')",
+        "UPDATE watch_plans SET status='expired' WHERE trade_date < ? AND status IN ('draft','active','observe')",
         (before_date,),
     )
     conn.commit()

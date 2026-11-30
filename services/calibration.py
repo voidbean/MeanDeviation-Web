@@ -3,19 +3,16 @@ from services.market_context import MARKET_GUIDANCE
 import datetime as dt
 import json
 import math
-from functools import lru_cache
 import sqlite3
 import time
 
-from core.config import DB_PATH, SKILLS_DIR, logger
-from core.ma55_codes import monitor_code
-from services.eastmoney55 import STAMP, ends
+from core.config import DB_PATH, logger
 from services.etf_kline import TZ
-from services.intraday55 import VERSION as MA55_VERSION
-from core.db import get_available_cash, get_portfolio, live55_context
+from core.db import get_available_cash, get_portfolio
 from core.strategy import load_skills
 from services.ai import call_ai_model
 from services.watch_features import build_watch_context
+from services.watch_ma55 import ma55_skill, read_closed_ma55
 
 CALIBRATION_SLOTS = (
     ("09:35", "open"),
@@ -247,32 +244,6 @@ def _apply_ai_decision(conn, plan, proposal: dict, slot: str, market_price: floa
             "message": message, "triggered_at": now, "read_at": None}
 
 
-@lru_cache(maxsize=1)
-def _ma55_skill():
-    # Scoped to calibration; no runtime dependency on a Downloads file or a global chat skill.
-    return (SKILLS_DIR / "monitor" / "a-share-ma55.md").read_text(encoding="utf-8")
-
-
-def _ma55_evidence(conn, code, day, as_of):
-    """No fetch here. A late calibration must not learn a bar verified after its input clock."""
-    try:
-        code = monitor_code(code)
-    except ValueError:
-        return None
-    row = conn.execute("SELECT context_json FROM ma55_subscriptions WHERE code=? AND enabled=1", (code,)).fetchone()
-    ctx = live55_context(row[0]) if row else {}
-    last = ctx.get("last") or {}
-    if ctx.get("version") != MA55_VERSION or ctx.get("day") != day or not isinstance(last, dict):
-        return None
-    cutoff = dt.datetime.fromisoformat(f"{day} {as_of}").replace(tzinfo=TZ)
-    eligible = (cutoff - dt.timedelta(seconds=120)).strftime(STAMP)
-    expected = max((t for t in ends(day, "15min") if t <= eligible), default=None)
-    verified_at = last.get("verified_at")
-    if expected and last.get("as_of") == expected and isinstance(verified_at, str) and verified_at <= cutoff.strftime(STAMP):
-        return last
-    return None
-
-
 def run_ai_calibration(trade_date: str, slot: str) -> int:
     conn = sqlite3.connect(DB_PATH)
     conn.row_factory = sqlite3.Row
@@ -289,7 +260,7 @@ def run_ai_calibration(trade_date: str, slot: str) -> int:
         price = float(snap.get("price") or 0)
         payload.append({"code": plan["code"], "name": plan["name"], "bias": plan["bias"],
                         "summary": plan["summary"], "market": snap, "rules": rules,
-                        "ma55_closed": _ma55_evidence(conn, plan["code"], trade_date, min(slot, snap["last_time"])),
+                        "ma55_closed": read_closed_ma55(conn, plan["code"], trade_date, min(slot, snap["last_time"])),
                         "technical_context": build_watch_context(conn, plan["code"], trade_date,
                             now=dt.datetime.fromisoformat(f"{trade_date} {snap['last_time']}")),
                         "position": {"holding": quantity > 0, "quantity": quantity,
@@ -311,7 +282,7 @@ def run_ai_calibration(trade_date: str, slot: str) -> int:
                   "不得临时创造新买点，不得追涨。available_cash是全账户共享现金，不可对多只股票重复分配；"
                   "不足一手（100股）时必须暂停买入/补仓机会。reason必须明确写出买入、补仓、持有、减仓或放弃机会"),
     }.get(slot, "根据当前走势决定继续、降级或失效")
-    system_prompt = f"""你是A股盘中计划校准器。以下是量价、分时和风控方法参考：\n{skills}\n{_ma55_skill()}\n
+    system_prompt = f"""你是A股盘中计划校准器。以下是量价、分时和风控方法参考：\n{skills}\n{ma55_skill()}\n
 只输出JSON数组，不要Markdown。每只股票输出code、decision、reason、adjustments。
 decision仅允许continue/pause_opportunity/invalidate/tighten_risk。市场状态短暂破坏应使用pause_opportunity；
 后续条件恢复应返回continue并说明恢复依据；只有时间窗口结束、结构根本破坏、明确止损/成交等不可逆情况才允许invalidate。

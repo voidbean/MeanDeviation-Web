@@ -8,6 +8,7 @@ from unittest.mock import patch
 
 import core.db as db
 import services.calibration as calibration
+from services.intraday55 import VERSION as MA55_VERSION
 
 
 class CalibrationTest(unittest.TestCase):
@@ -142,15 +143,16 @@ class CalibrationTest(unittest.TestCase):
         self._insert_market()
         day = "2026-08-19"
         last = {"as_of": day+" 11:30:00", "verified_at": day+" 11:32:08",
-                "source": "东方财富·前复权", "ma55_60min": 10.5, "signals": []}
+                "source": "东方财富·前复权", "daily": {"as_of": "2026-08-18"}, "hour_as_of": day+" 11:30:00",
+                "close": 10.6, "ma55_60min": 10.5, "ma55_15min": 10.4, "signals": []}
         with sqlite3.connect(self.path) as conn:
             conn.execute("UPDATE ma55_subscriptions SET context_json=? WHERE code='000001.SZ'",
-                         (json.dumps(dict(version=calibration.MA55_VERSION,day=day,last=last)),))
+                         (json.dumps(dict(version=MA55_VERSION,day=day,last=last)),))
             conn.execute("UPDATE intraday_snapshots SET time='13:04'")
-            self.assertIsNone(calibration._ma55_evidence(conn,"000001",day,"10:00"))
-            self.assertIsNone(calibration._ma55_evidence(conn,"000001",day,"11:32:00"))
-            self.assertIsNone(calibration._ma55_evidence(conn,"000001",day,"14:35"))
-            self.assertIsNone(calibration._ma55_evidence(conn,"000001","2026-08-20","13:05"))
+            self.assertIsNone(calibration.read_closed_ma55(conn,"000001",day,"10:00"))
+            self.assertIsNone(calibration.read_closed_ma55(conn,"000001",day,"11:32:00"))
+            self.assertIsNone(calibration.read_closed_ma55(conn,"000001",day,"14:35"))
+            self.assertIsNone(calibration.read_closed_ma55(conn,"000001","2026-08-20","13:05"))
         with patch.object(calibration, "call_ai_model", return_value="[]") as ai:
             calibration.run_ai_calibration(day, "13:05")
         ai.assert_called_once()

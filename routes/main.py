@@ -44,7 +44,9 @@ from services.ai import (
     _save_ai_conversation, _load_ai_conversation,
 )
 from services.watch_plan_context import render_live_plan_messages
-from services.watch_features import load_watch_context
+from services.etf_kline import local_now
+from services.watch_features import load_generation_context
+from services.watch_ma55 import build_ma55_note, executable_levels, ma55_skill, regular_rules
 
 # ── 常用股票管理 ─────────────────────────────────────────────────────────────
 
@@ -246,7 +248,6 @@ def _register_routes(app, templates):
     @app.post("/analyze_batch", response_class=HTMLResponse)
     async def analyze_batch(request: Request):
         import concurrent.futures
-        import time
 
         items = [item for item in COMMON_STOCKS if item.get("code")]
 
@@ -261,16 +262,17 @@ def _register_routes(app, templates):
 
         save_temp_result("batch_latest", {
             "batch_results": results,
-            "batch_time":    time.strftime("%Y-%m-%d %H:%M:%S"),
+            "batch_time":    local_now().strftime("%Y-%m-%d %H:%M:%S"),
         })
         return RedirectResponse(url="/batch", status_code=303)
 
     @app.get("/batch", response_class=HTMLResponse)
     async def batch_page(request: Request):
         data = load_temp_result("batch_latest", keep=True)
-        today = _dt.date.today().isoformat()
+        current_day = local_now().date()
+        today = current_day.isoformat()
         expire_watch_plans(today)
-        plan_date = _next_trade_date().isoformat()
+        plan_date = _next_trade_date(current_day).isoformat()
         history_dates = get_recent_watch_plan_dates(today)
         available_cash = get_available_cash()
         history_plans = []
@@ -316,12 +318,14 @@ def _register_routes(app, templates):
         watch_map = get_watch_enabled_map()
         selected = [r for r in results if watch_map.get(r.get("code"), False)]
         if not selected:
-            data.update({"plan_error": "请先打开至少一只股票的盯盘开关。", "plan_message": ""})
+            message = "请先点击“刷新信号”获取批量行情。" if not results else "请先打开至少一只股票的盯盘开关。"
+            data.update({"plan_error": message, "plan_message": ""})
             save_temp_result("batch_latest", data)
             return RedirectResponse(url="/batch", status_code=303)
 
+        generated_at = local_now()  # One Beijing cutoff for every stock, independent of the target day.
         try:
-            trade_day = _watch_plan_trade_date(target)
+            trade_day = _watch_plan_trade_date(target, generated_at.date())
         except ValueError as exc:
             data.update({"plan_error": str(exc), "plan_message": ""})
             save_temp_result("batch_latest", data)
@@ -349,18 +353,20 @@ def _register_routes(app, templates):
             item["max_buy_lots_at_current_price"] = (
                 int(available_cash // (current_price * 100)) if current_price > 0 else 0
             )
-            item["technical_context"] = await asyncio.to_thread(
-                load_watch_context, DB_PATH, str(result.get("code", "")), trade_date,
-            )
+            item.update(await asyncio.to_thread(
+                load_generation_context, DB_PATH, item["code"], trade_date, generated_at, target,
+            ))
+            item["regular_price_levels"] = executable_levels(item)
+            item["batch_quote_as_of"] = data.get("batch_time")
             compact.append(item)
-        # 该任务只需要把已计算的关键位整理成规则。不要加载完整 skills 提示，
-        # 否则推理模型可能把输出额度耗在长篇分析上，来不及生成最终 JSON。
+        # One batch, one scoped skill. MA55 scenarios and executable price rules have distinct contracts.
         system_prompt = """你是 A 股盯盘计划生成器。输入数据已由系统计算完成，无需重新推导指标。
 一次处理所有股票，不调用工具，不展示推理过程，不写长篇分析。
-只输出一个 JSON 数组，禁止 Markdown 代码块。每项必须包含 code、name、bias、summary、rules。
+只输出一个 JSON 数组，禁止 Markdown 代码块。每项必须包含 code、name、bias、summary、ma55_plan、rules。
 rules 仅允许 type=breakout/breakdown/near/rapid_move_5m/volume_spike；每条包含 price、confirmation_minutes(1-5)、
 priority(risk/opportunity/observe)、indicator、message。indicator 必须写明阈值来源，例如“分时均价”“8848下轨”
-“MA20”“Fibonacci 0.618”“前高”；禁止只写“关键位”。每只股票最多4条，价格必须来自输入关键位或有清晰依据。
+“日MA20”“Fibonacci 0.618”“前高”。价格规则必须提供 price_source，从本标的 regular_price_levels 选键，price 原样取该值，
+不得引用55线价位或自行起名；rapid_move_5m、volume_spike 的 price_source 等于 type。每只最多4条普通规则，没有就给 []。
 breakout默认确认3分钟，breakdown默认确认2分钟，near默认1分钟。避免相互矛盾或过密价位。
 可额外使用 rapid_move_5m（price字段表示5分钟涨跌幅绝对值阈值，建议1.5）或
 volume_spike（price字段表示当前分钟量/此前20分钟均量倍数，建议3.0），每只股票最多选一种异动规则。
@@ -374,7 +380,14 @@ available_cash 仅用于判断生成时是否存在基本执行能力，且是�
 technical_context提供已收盘日K、成交量和日线MACD，以及带时间戳的分时量价；
 必须结合这些背景制定计划，缺失/null或日期陈旧时明确说明，不得臆测放量、金叉或盘中走势。
 日线MACD不是分钟MACD，也不是当日未收盘估算值，仅作背景辅助。
-15/60分钟MA55由独立收线通道观察与通知，不得用快照猜测55形态或生成重复的55执行规则。
+ma55_plan 是独立的书面预案，不是规则；55说明只放在这里，bias/summary 用来概括普通计划。
+ma55_plan 输出 {"basis":"60min|15min|observe","wait_for":"…","abandon_if":"…"}，basis 只能取其中一个值。
+选一个主观察级别：60min=以小时MA55做波段、15分钟阳线只是触发；15min=独立15分钟做T（须另核可卖旧仓）；确无依据选observe。
+依据 ma55_closed 的日线背景、两级 MA55、states 和 recent_bars（若有）写两句具体的条件（每句限240字）：当前阶段还要等什么，哪一级怎样失守、反抽失败或过期就放弃这一轮。
+黄线仅作参考，不能作为放弃条件。batch_quote_as_of 只是批量刷新时间，不是55收线时间；不用批量报价或分钟快照补K。
+只引用已复核数值/时点；recent_bars 的 volume 单位是股/份，旧记录可能没有这组K线，不据此编造量价。
+ma55_closed=null 时必须写等待可用收线，不声称有入场机会。上一交易日的收盘或 last_matched_today 只能作带日期的背景，不能写成目标日已触发。
+不得把55预案、55价位、候选或确认条件复制成普通 rules（含 near/breakout/异动）或混入其 message；55提醒仅由既有收线监控发布。
 每条规则必须包含conditions数组（最多3项），当前仅影子验证，不阻塞原规则，绝不声称联合确认已完成。
 条件格式为{"metric":"volume_ratio_3m_20m","op":"gte","value":1.5}；
 仅支持volume_ratio_3m_20m（近3分钟均量/此前20分钟均量，value为0.1到20）、
@@ -388,14 +401,14 @@ action须与message一致；首次建仓和补仓必须是独立动作，不能�
         timing_note = (
             "这是当日补录计划，请基于当前已计算的数据制定从现在起执行的规则，不要假装计划生成于开盘前。"
             if target == "today"
-            else "这是下一交易日计划。"
+            else "这是下一交易日的条件预案；盘中提前生成不代表今天已经收盘，目标日的行情尚未知。"
         )
         user_prompt = (
-            f"为交易日 {trade_date} 生成盯盘计划。{timing_note}以下是已由本系统批量计算的数据：\n" +
+            f"为交易日 {trade_date} 生成盯盘计划。取数截至北京时间 {generated_at:%Y-%m-%d %H:%M:%S}。{timing_note}以下为系统数据：\n" +
             json.dumps(compact, ensure_ascii=False, separators=(",", ":"))
         )
         try:
-            raw = await asyncio.to_thread(call_ai_model, system_prompt + MARKET_GUIDANCE, user_prompt)
+            raw = await asyncio.to_thread(call_ai_model, system_prompt + "\n" + ma55_skill() + "\n" + MARKET_GUIDANCE, user_prompt)
             logger.info(
                 "watch plan AI response provider=%s raw_type=%s raw_len=%d raw_preview=%r",
                 _cfg.AI_PROVIDER,
@@ -403,19 +416,24 @@ action须与message一致；首次建仓和补仓必须是独立动作，不能�
                 len(raw or ""),
                 (raw or "")[:2000],
             )
-            plans = _parse_json_array(raw)
-            allowed_codes = {r.get("code") for r in selected}
-            plans = [p for p in plans if isinstance(p, dict) and p.get("code") in allowed_codes]
-            current_by_code = {r.get("code"): r.get("current_price") for r in selected}
-            for plan in plans:
-                plan["_current_price"] = current_by_code.get(plan.get("code"))
+            inputs = {item["code"]: item for item in compact}
+            plans = []
+            for plan in _parse_json_array(raw):
+                code = plan.get("code") if isinstance(plan, dict) else None
+                item = inputs.pop(code, None) if isinstance(code, str) else None
+                if item is None:
+                    continue
+                plans.append({**plan, "_current_price": item.get("current_price"),
+                              "ma55_plan": build_ma55_note(plan.get("ma55_plan"), item["ma55_closed"], generated_at),
+                              "rules": regular_rules(plan.get("rules"), item["regular_price_levels"])})
             saved = save_watch_plans(plans, trade_date)
             if not saved:
-                raise ValueError("AI 返回内容中没有可用规则")
+                raise ValueError("AI 未返回所选标的的可用计划")
             missing = len(selected) - saved
-            suffix = f"；另有 {missing} 只未通过规则校验" if missing else ""
+            suffix = f"；另有 {missing} 只未更新" if missing else ""
             label = "今日补录" if target == "today" else "次日"
-            data.update({"plan_message": f"已生成 {saved} 只股票的 {trade_date} {label}盯盘草稿{suffix}，请检查后启用。", "plan_error": ""})
+            data.update({"plan_message": f"已生成或更新 {saved} 只股票的 {trade_date} {label}预案{suffix}。"
+                         "55预案不需启用；普通价格草稿仍需确认，已启用或有执行反馈的规则保持原样。", "plan_error": ""})
         except Exception as exc:
             logger.exception("generate_watch_plans failed")
             data.update({"plan_error": f"生成计划失败：{exc}", "plan_message": ""})
@@ -424,7 +442,7 @@ action须与message一致；首次建仓和补仓必须是独立动作，不能�
 
     @app.post("/watch_plans/activate", response_class=HTMLResponse)
     async def activate_plans(trade_date: str = Form("")):
-        today = _dt.date.today()
+        today = local_now().date()
         allowed_dates = {today.isoformat(), _next_trade_date(today).isoformat()}
         if trade_date not in allowed_dates:
             data = load_temp_result("batch_latest", keep=True)

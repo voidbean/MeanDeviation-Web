@@ -4,6 +4,7 @@ from collections import defaultdict, deque
 from statistics import fmean
 
 VERSION = "em55-v2"
+SOURCE_LABEL = "东方财富·前复权"
 NAMES = {"60min": "60分钟波段", "15min": "15分钟做T"}
 TOUCH = 0.003           # Implementation tolerances, not thresholds quoted from the author.
 SETUP_LIFE = {"60min": 48, "15min": 32}  # in closed quarters
@@ -146,9 +147,12 @@ def analyze(code, daily, hours, quarters):
                 setup.update(pull=q, pull_i=i, pull_line=line)
                 states[basis] = "已缩量回踩，等15分钟收阳守线"
     j, k = bisect_right(hours_at, tip)-1, bisect_left(days, tip[:10])-1
-    summary = {"source": "东方财富·前复权", "as_of": tip, "daily": _daily_background(d, k),
+    summary = {"source": SOURCE_LABEL, "as_of": tip, "daily": _daily_background(d, k),
                "hour_as_of": h[j]["time"], "ma55_60min": h[j]["ma55"], "ma55_15min": qs[-1]["ma55"],
                "close": qs[-1]["close"], "vwap_reference": vwap, "states": states,
+               # Planning context only: actual closed candles, not a second signal evaluator.
+               "recent_bars": {"15min": [_candle(b, b["ma55"]) for b in qs[-3:]],
+                               "60min": [_candle(b, b["ma55"]) for b in h[max(0, j - 2):j + 1]]},
                "last_matched_today": matched_today,
                "signals": [{"basis": e["basis"], "evidence": e["evidence"], "levels": e["levels"]} for e in events]}
     return {"as_of": tip, "events": events, "summary": summary}
