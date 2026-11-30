@@ -39,4 +39,4 @@
 
 ### 旧日线库（独立流程）
 
-`fetch_history.py` 仍显式读取股票/ETF 复权因子；缺失、重复、非正或不能覆盖已存日期时拒绝部分重写，不把不同基准的价格拼在一起。手工运行 CLI 会先通过 SQLite backup API 生成 `.qfq-时间戳.db` 备份，备份失败不继续。切换 55 监控无需运行此脚本、重写 `daily_records` 或修改根 `.env`。
+`fetch_history.py` 仍显式读取股票/ETF 复权因子；缺失、重复、非正或不能覆盖已存日期时拒绝部分重写，不把不同基准的价格拼在一起。已有日线表时，采集前先通过 SQLite backup API 在 `backups/qfq/` 生成整库快照；[保留期和旧备份迁移](../README.md#历史数据拉取)见 README。备份失败不继续。切换 55 监控无需运行此脚本、重写 `daily_records` 或修改根 `.env`。

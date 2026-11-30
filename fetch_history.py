@@ -23,7 +23,9 @@ import sqlite3
 import logging
 import argparse
 import time
-from datetime import datetime
+from contextlib import closing
+from datetime import date, datetime, timedelta
+from pathlib import Path
 
 import tushare as ts
 from dotenv import load_dotenv
@@ -42,6 +44,8 @@ logger = logging.getLogger(__name__)
 # ── 常量 ────────────────────────────────────────────────────────────────────
 DB_PATH = os.path.join(os.path.dirname(__file__), "stock_cache.db")
 FETCH_DAYS = 60  # 拉取最近 60 个交易日，保证 N=20 统计有足够余量
+_QFQ_BACKUP_NAME = "stock_cache.db.qfq-%Y%m%d-%H%M%S-%f.db"
+_QFQ_KEEP_DAYS = 3
 
 
 # ── 初始化 DB ────────────────────────────────────────────────────────────────
@@ -408,6 +412,54 @@ def load_common_codes() -> list[str]:
     return [c.strip() for c in raw.split(",") if c.strip()]
 
 
+def _prune_qfq_backups(folder: Path, today: date) -> None:
+    oldest_kept = today - timedelta(days=_QFQ_KEEP_DAYS - 1)
+    try:
+        entries = list(folder.iterdir())
+    except OSError as exc:
+        logger.warning("无法读取前复权备份目录 %s：%s", folder, exc)
+        return
+    for path in entries:
+        try:
+            stamp = datetime.strptime(path.name, _QFQ_BACKUP_NAME)
+        except ValueError:
+            continue
+        # strptime 也接受未补零的字段；只认脚本实际生成的完整文件名。
+        if stamp.date() >= oldest_kept or stamp.strftime(_QFQ_BACKUP_NAME) != path.name:
+            continue
+        try:
+            if not path.is_symlink() and path.is_file():
+                path.unlink(missing_ok=True)
+                logger.info("已清理过期前复权备份 %s", path)
+        except OSError as exc:
+            logger.warning("无法删除过期备份 %s，下次采集重试：%s", path, exc)
+
+
+def _backup_before_fetch(conn: sqlite3.Connection) -> None:
+    if not conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='daily_records'").fetchone():
+        return
+    folder = Path(DB_PATH).parent / "backups" / "qfq"
+    if folder.parent.is_symlink() or folder.is_symlink():
+        raise OSError(f"备份目录不能是符号链接：{folder}")
+    folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+    now = datetime.now()
+    target = folder / now.strftime(_QFQ_BACKUP_NAME)
+    pending = target.with_name(f".{target.name}.part")
+    pending.touch(mode=0o600, exist_ok=False)
+    try:
+        if os.path.lexists(target):
+            raise FileExistsError(f"同名备份已存在，不覆盖：{target}")
+        # SQLite backup 包含已提交的 WAL；关闭目标连接后才原子发布快照。
+        with closing(sqlite3.connect(pending)) as backup:
+            conn.backup(backup)
+        pending.replace(target)
+    except BaseException:
+        pending.unlink(missing_ok=True)
+        raise
+    _prune_qfq_backups(folder, now.date())
+    print(f"已备份历史数据库至 {target}，接下来逐股原子重建前复权价格。")
+
+
 # ── 入口 ─────────────────────────────────────────────────────────────────────
 def main() -> None:
     parser = argparse.ArgumentParser(description="拉取股票/ETF 历史日线数据")
@@ -453,13 +505,8 @@ def main() -> None:
     pro = ts.pro_api(token)
 
     conn = sqlite3.connect(DB_PATH)
-    # SQLite backup API includes committed WAL data; backup must precede any migration.
-    if conn.execute("SELECT 1 FROM sqlite_master WHERE name='daily_records'").fetchone():
-        backup_path = DB_PATH + ".qfq-" + datetime.now().strftime("%Y%m%d-%H%M%S-%f") + ".db"
-        with sqlite3.connect(backup_path) as backup:
-            conn.backup(backup)
-        print("已备份历史数据库，接下来逐股原子重建前复权价格。")
     try:
+        _backup_before_fetch(conn)
         ensure_tables(conn)
 
         success, failed = 0, 0
