@@ -1,3 +1,5 @@
+import datetime as dt
+import json
 import sqlite3
 import tempfile
 import unittest
@@ -136,8 +138,62 @@ class CalibrationTest(unittest.TestCase):
             self.assertNotIn("未修改任何规则", event["message"])
             self.assertIn("不是买卖规则触发确认", event["message"])
 
+    def test_ai_receives_scoped_skill_and_only_verified_as_of_evidence(self):
+        self._insert_market()
+        day = "2026-08-19"
+        last = {"as_of": day+" 11:30:00", "verified_at": day+" 11:32:08",
+                "source": "东方财富·前复权", "ma55_60min": 10.5, "signals": []}
+        with sqlite3.connect(self.path) as conn:
+            conn.execute("UPDATE ma55_subscriptions SET context_json=? WHERE code='000001.SZ'",
+                         (json.dumps(dict(version=calibration.MA55_VERSION,day=day,last=last)),))
+            conn.execute("UPDATE intraday_snapshots SET time='13:04'")
+            self.assertIsNone(calibration._ma55_evidence(conn,"000001",day,"10:00"))
+            self.assertIsNone(calibration._ma55_evidence(conn,"000001",day,"11:32:00"))
+            self.assertIsNone(calibration._ma55_evidence(conn,"000001",day,"14:35"))
+            self.assertIsNone(calibration._ma55_evidence(conn,"000001","2026-08-20","13:05"))
+        with patch.object(calibration, "call_ai_model", return_value="[]") as ai:
+            calibration.run_ai_calibration(day, "13:05")
+        ai.assert_called_once()
+        system, payload = ai.call_args.args
+        self.assertIn("A 股 55 战法", system)
+        self.assertIn("只作强弱参考", system)
+        self.assertNotIn("用 588170 校准解读", system)
+        self.assertEqual(json.loads(payload)[0]["ma55_closed"], last)
+
+    def test_ai_cannot_pause_immediate_risk_or_apply_nonfinite_threshold(self):
+        with sqlite3.connect(self.path) as conn:
+            conn.row_factory = sqlite3.Row
+            plan = conn.execute("SELECT * FROM watch_plans").fetchone()
+            risk = conn.execute("SELECT id,threshold FROM watch_rules WHERE priority='risk'").fetchone()
+            calibration._apply_ai_decision(conn, plan, {"decision":"pause_opportunity",
+                "reason":"黄线未收回", "adjustments":[{"rule_id":risk["id"],"action":"pause"},
+                {"rule_id":risk["id"],"action":"update","threshold":"NaN"}]}, "13:05", market_price=10)
+            after = conn.execute("SELECT paused,threshold FROM watch_rules WHERE id=?", (risk["id"],)).fetchone()
+            self.assertEqual(tuple(after), (0,risk["threshold"]))
+
+    def test_scheduler_does_not_replay_morning_or_retry_failed_ai_every_tick(self):
+        now = dt.datetime(2026,8,19,13,5)
+        with patch.object(calibration, "run_ai_calibration", side_effect=ValueError("offline")) as ai, \
+             patch.object(calibration, "run_open_calibration") as opened, patch.object(calibration.logger,"exception"):
+            calibration.run_due_calibrations(now)
+            calibration.run_due_calibrations(now + dt.timedelta(seconds=25))
+            calibration.run_due_calibrations(now + dt.timedelta(minutes=30))
+            ai.assert_called_once_with("2026-08-19","13:05")
+            opened.assert_not_called()
+
+    def test_stale_or_future_snapshots_do_not_go_to_ai(self):
+        self._insert_market()
+        with patch.object(calibration, "call_ai_model") as ai:
+            self.assertEqual(calibration.run_ai_calibration("2026-08-19","13:05"),0)
+            with sqlite3.connect(self.path) as conn:
+                conn.execute("UPDATE intraday_snapshots SET time='13:15'")
+            self.assertEqual(calibration.run_ai_calibration("2026-08-19","13:05"),0)
+            ai.assert_not_called()
+
     def test_close_calibration_receives_position_and_cash_context(self):
         self._insert_market()
+        with sqlite3.connect(self.path) as conn:
+            conn.execute("UPDATE intraday_snapshots SET time='14:35'")
         db.save_portfolio("000001", 9.8, 11, 9, 10.6, 200)
         db.save_available_cash(2500)
         captured = {}

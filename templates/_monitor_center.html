@@ -82,7 +82,8 @@
             const b = document.createElement('button'); b.type = 'button'; b.className = 'btn btn-sm btn-outline-secondary';
             b.textContent = label; b.onclick = callback; buttons.append(b);
         }
-        const active = !followup && ['pending','partial'].includes(item.execution_status);
+        const observationOnly = followup || item.event_type === 'ma55_signal';
+        const active = !observationOnly && ['pending','partial'].includes(item.execution_status);
         if (active && ['entry','add','reduce','exit'].includes(item.action) && !['near','recovered','calibration'].includes(item.event_type)) {
             button('记录成交', () => openFill(item));
         }
@@ -93,7 +94,7 @@
             }
             button('今日停用', () => feedback(item, 'disable'));
         }
-        if (!followup && item.last_execution_id) button('撤销最近成交', () => undo(item));
+        if (!observationOnly && item.last_execution_id) button('撤销最近成交', () => undo(item));
         row.append(buttons);
         const old = document.getElementById(row.id);
         if (old) old.replaceWith(row); else document.getElementById('monitor-event-list').prepend(row);

@@ -227,7 +227,7 @@ def event_details(conn, event_id):
     if not row:
         return None
     data = dict(zip([c[0] for c in cur.description], row))
-    data['observation_only'] = data['event_type'] == 'breakout_followup'
+    data['observation_only'] = data['event_type'] in {'breakout_followup', 'ma55_signal'}
     if data['event_type'] == 'ma55_signal':
         data.update(strategy_source='ma55', execution_status='observe', action=None,
                     holding=None, today_bought=None, sellable_without_tplus1=None)

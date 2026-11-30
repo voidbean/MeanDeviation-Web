@@ -10,12 +10,13 @@
         </div>
     </div>
     <div class="card-body">
-        <p class="small text-muted mb-2">下方图表为历史数据，最晚截至昨日；MA由Tushare SDK计算。实时监控独立采集和校验，不使用图表缓存触发通知。首次使用请按周期获取，连续请求至少间隔90秒。</p>
+        <p class="small text-muted mb-2">下方历史图只支持个股，最晚截至昨日，MA由Tushare SDK计算；ETF也可开启独立的东财55提醒，不必获取历史图。实时监控独立采集和校验，不使用图表缓存触发通知。首次使用请按周期获取，连续请求至少间隔90秒。</p>
         <div class="border border-warning rounded p-2 mb-3">
             <span class="badge bg-warning text-dark">【55线】实时形态监控</span>
             <button id="kline55-monitor-toggle" type="button" class="btn btn-sm btn-outline-primary ms-2" disabled>读取中…</button>
             <div id="kline55-monitor-status" class="small mt-2" role="status"></div>
-            <div class="small text-muted">日线→60分钟回踩转强；首次建立基线不补推旧信号。标准K线缺失、未收线、复权未就绪时仅等待。通知只供观察，不自动交易。</div>
+            <div id="kline55-monitor-values" class="small"></div>
+            <div class="small text-muted">东财前复权收线：60分钟波段与独立15分钟做T均用15分钟阳线确认；分时黄线只作参考。首次建立基线，不补推旧信号。批量盯盘开关同步切换55观察，此处只控制55提醒，不改原计划和风控。</div>
         </div>
         <div id="kline55-status" class="small mb-2" role="status" aria-live="polite">正在读取本地缓存…</div>
         <div id="kline55-summary" class="small mb-2"></div>
@@ -101,7 +102,7 @@ document.addEventListener('DOMContentLoaded', function () {
         renderAnalysis(data.analysis);
         if (!snapshot) {
             chartDom.style.display = 'none'; summary.textContent = ''; note.textContent = '';
-            status.textContent = data.message || '暂无本地缓存。点击“获取 / 更新”读取此周期历史数据。';
+            status.textContent = data.message ? '历史图：' + data.message : '暂无本地缓存。点击“获取 / 更新”读取此周期历史数据。';
             return;
         }
         status.textContent = (data.message ? data.message + ' 当前展示旧缓存。' : '历史缓存已就绪。') +
@@ -158,6 +159,8 @@ document.addEventListener('DOMContentLoaded', function () {
     load(false);
     const monitorButton = document.getElementById('kline55-monitor-toggle');
     const monitorStatus = document.getElementById('kline55-monitor-status');
+    const monitorValues = document.getElementById('kline55-monitor-values');
+    const monitorPrice = v => Number.isFinite(v) ? v.toFixed(4) : '缺失';
     let monitorEnabled = false, monitorBusy = false;
     async function monitor55(toggle = false) {
         if (monitorBusy) return;
@@ -168,12 +171,17 @@ document.addEventListener('DOMContentLoaded', function () {
             if (toggle) params.set('enabled', String(!monitorEnabled));
             const response = await fetch('/api/kline55/monitor?' + params, {method: toggle ? 'POST' : 'GET'});
             const data = await response.json();
-            if (!response.ok) throw new Error();
+            if (!response.ok) throw new Error(data.message || '监控状态读取失败');
             monitorEnabled = Boolean(data.enabled);
             monitorStatus.textContent = data.status || '等待采集';
+            const last = data.last_closed;
+            monitorValues.textContent = last ? `最近已复核 · ${last.as_of} 收 ${monitorPrice(last.close)}` +
+                ` ｜ 15分钟 MA55 ${monitorPrice(last.ma55_15min)} ｜ 60分钟 MA55 ${monitorPrice(last.ma55_60min)}（${last.hour_as_of}）` +
+                ` ｜ 当日分时均价 ${monitorPrice(last.vwap_reference)}（仅参考）` : '';
             monitorButton.textContent = monitorEnabled ? '停止监控' : '开启监控';
-        } catch (_) {
-            monitorStatus.textContent = '监控状态读取失败，请稍后重试';
+        } catch (err) {
+            monitorStatus.textContent = err.message || '监控状态读取失败，请稍后重试';
+            monitorValues.textContent = '';
             monitorButton.textContent = '重新读取';
         } finally { monitorBusy = false; monitorButton.disabled = false; }
     }

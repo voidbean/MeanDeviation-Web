@@ -45,17 +45,18 @@ def build_watch_context(conn, code, trade_date, now=None):
     daily_ratio = None
     if len(rows) >= 21 and all(_positive(r[5]) for r in rows[-21:]):
         daily_ratio = float(rows[-1][5]) / (sum(float(r[5]) for r in rows[-21:-1]) / 20)
-    intraday = intraday_context(conn, code, min(trade_date, now.date().isoformat()))
+    day = min(trade_date, now.date().isoformat())
+    intraday = intraday_context(conn, code, day, now.strftime("%H:%M") if day == now.date().isoformat() else "15:00")
     return {"daily": {"bars": bars[-30:], "as_of": rows[-1][0] if rows else None,
                       "volume_ratio_1d_20d": daily_ratio, "macd": macd,
                       "note": "仅已收盘日线；成交量单位股，旧数据未回填为null；MACD仅作背景，不是买卖硬门槛"},
             "intraday": intraday, "market_context": build_market_context(conn, trade_date, now)}
 
 
-def intraday_context(conn, code, trade_date):
+def intraday_context(conn, code, trade_date, until="15:00"):
     rows = conn.execute(
-        "SELECT time,price,vol,amount FROM intraday_snapshots WHERE code=? AND date=? ORDER BY time",
-        (code, trade_date),
+        "SELECT time,price,vol,amount FROM intraday_snapshots WHERE code=? AND date=? AND time<=? ORDER BY time",
+        (code, trade_date, until),
     ).fetchall()
     volume = sum(float(r[2] or 0) for r in rows)
     amount = sum(float(r[3] or 0) for r in rows)

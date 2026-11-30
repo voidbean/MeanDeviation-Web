@@ -1,6 +1,7 @@
 """On-demand research K-lines; GET never consumes upstream API quota."""
 import asyncio
 from fastapi.responses import JSONResponse
+from core.ma55_codes import monitor_code
 from services.kline55 import get_snapshot, refresh_snapshot
 
 
@@ -24,21 +25,19 @@ def register(app, templates):
     @app.get("/api/kline55/monitor")
     async def read_monitor55(code: str):
         from core import db
-        from services.kline55 import normalize
         try:
-            code, _ = normalize(code, '60min')
+            code = monitor_code(code)
         except ValueError as exc:
             return JSONResponse({"message": str(exc)}, status_code=400)
         rows = await asyncio.to_thread(db.live55_subscription, code)
         row = rows[0] if rows else dict(code=code, enabled=0, status='未开启')
-        return {k: row.get(k) for k in ('code', 'enabled', 'status', 'checked_at', 'watermark')}
+        return {k: row.get(k) for k in ('code', 'enabled', 'status', 'checked_at', 'watermark', 'last_closed')}
 
     @app.post("/api/kline55/monitor")
     async def set_monitor55(code: str, enabled: bool):
         from core import db
-        from services.kline55 import normalize
         try:
-            code, _ = normalize(code, '60min')
+            code = monitor_code(code)
         except ValueError as exc:
             return JSONResponse({"message": str(exc)}, status_code=400)
         await asyncio.to_thread(db.live55_subscription, code, enabled)

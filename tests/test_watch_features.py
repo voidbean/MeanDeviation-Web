@@ -38,8 +38,8 @@ class WatchFeaturesTest(unittest.TestCase):
             )
         self.conn.commit()
 
-    def minutes(self, gap=False):
-        start = dt.datetime(2026, 8, 19, 10)
+    def minutes(self, gap=False, start=None):
+        start = start or dt.datetime(2026, 8, 19, 10)
         for i in range(24):
             vol = 100000 if i == 0 else 100 if i < 21 else 200
             minute = start + dt.timedelta(minutes=i + int(gap and i >= 12))
@@ -165,11 +165,16 @@ class WatchFeaturesTest(unittest.TestCase):
 
     def test_calibration_receives_context_and_conditions(self):
         self.plan()
-        self.minutes()
+        self.minutes(start=dt.datetime(2026, 8, 19, 9, 37))
+        self.conn.execute("INSERT INTO intraday_snapshots(code,date,time,price,vol,amount) VALUES(?,?,?,?,?,?)",
+                          ("000001",self.day,"10:23",500,9000000,4500000))
+        self.conn.commit()
         self.daily()
         with patch.object(calibration, "call_ai_model", return_value="[]") as ai:
             calibration.run_ai_calibration(self.day, "10:00")
         payload = json.loads(ai.call_args.args[1])[0]
+        self.assertEqual(payload["technical_context"]["intraday"]["as_of"], "10:00")
+        self.assertEqual(payload["market"]["last_time"], "10:00")
         self.assertIn("macd", payload["technical_context"]["daily"])
         self.assertEqual(payload["technical_context"]["intraday"]["volume_ratio_3m_20m"], 2)
         self.assertEqual(payload["rules"][0]["conditions"], [self.condition])

@@ -2,11 +2,17 @@
 from services.market_context import MARKET_GUIDANCE
 import datetime as dt
 import json
+import math
+from functools import lru_cache
 import sqlite3
 import time
 
-from core.config import DB_PATH, logger
-from core.db import get_available_cash, get_portfolio
+from core.config import DB_PATH, SKILLS_DIR, logger
+from core.ma55_codes import monitor_code
+from services.eastmoney55 import STAMP, ends
+from services.etf_kline import TZ
+from services.intraday55 import VERSION as MA55_VERSION
+from core.db import get_available_cash, get_portfolio, live55_context
 from core.strategy import load_skills
 from services.ai import call_ai_model
 from services.watch_features import build_watch_context
@@ -20,39 +26,16 @@ CALIBRATION_SLOTS = (
 
 
 def _now_text() -> str:
-    return dt.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    return dt.datetime.now(TZ).strftime("%Y-%m-%d %H:%M:%S")
 
 
 def _claim_run(trade_date: str, slot: str) -> bool:
-    conn = sqlite3.connect(DB_PATH, timeout=10)
-    try:
-        conn.execute("BEGIN IMMEDIATE")
-        row = conn.execute(
-            "SELECT status,started_at FROM watch_calibration_runs WHERE trade_date=? AND slot=?",
-            (trade_date, slot),
-        ).fetchone()
-        if row:
-            stale = False
-            try:
-                stale = (dt.datetime.now() - dt.datetime.strptime(row[1], "%Y-%m-%d %H:%M:%S")).total_seconds() > 600
-            except Exception:
-                stale = True
-            if row[0] == "completed" or (row[0] == "running" and not stale):
-                conn.rollback()
-                return False
-            conn.execute(
-                "UPDATE watch_calibration_runs SET status='running',started_at=?,completed_at=NULL,error='' WHERE trade_date=? AND slot=?",
-                (_now_text(), trade_date, slot),
-            )
-        else:
-            conn.execute(
-                "INSERT INTO watch_calibration_runs(trade_date,slot,status,started_at) VALUES(?,?,'running',?)",
-                (trade_date, slot, _now_text()),
-            )
-        conn.commit()
-        return True
-    finally:
-        conn.close()
+    # One batch per slot across restarts/workers, including a failed or interrupted
+    # model call. A later slot evaluates fresh inputs instead of replaying stale advice.
+    with sqlite3.connect(DB_PATH, timeout=10) as conn:
+        return bool(conn.execute("""INSERT OR IGNORE INTO watch_calibration_runs
+            (trade_date,slot,status,started_at) VALUES(?,?,'running',?)""",
+            (trade_date, slot, _now_text())).rowcount)
 
 
 def _finish_run(trade_date: str, slot: str, error: str = "") -> None:
@@ -92,13 +75,17 @@ def _rules(conn: sqlite3.Connection, plan_id: int) -> list[dict]:
     return result
 
 
-def _market_snapshot(conn: sqlite3.Connection, code: str, trade_date: str) -> dict | None:
+def _market_snapshot(conn: sqlite3.Connection, code: str, trade_date: str, slot: str) -> dict | None:
     rows = conn.execute(
-        "SELECT time,price,open,high,low,vol FROM intraday_snapshots WHERE code=? AND date=? ORDER BY time",
-        (code, trade_date),
+        "SELECT time,price,open,high,low,vol FROM intraday_snapshots WHERE code=? AND date=? AND time<=? ORDER BY time",
+        (code, trade_date, slot),
     ).fetchall()
     if not rows:
         return None
+    target = dt.datetime.fromisoformat(f"{trade_date} {slot}")
+    latest = dt.datetime.fromisoformat(f"{trade_date} {rows[-1][0]}")
+    if (target - latest).total_seconds() > 150:
+        return None  # The morning's last price cannot support an afternoon AI decision.
     prices = [float(r[1]) for r in rows if r[1]]
     vols = [float(r[5] or 0) for r in rows]
     if not prices:
@@ -125,7 +112,7 @@ def run_open_calibration(trade_date: str) -> int:
     count = 0
     try:
         for plan in _active_plans(conn, trade_date):
-            snap = _market_snapshot(conn, plan["code"], trade_date)
+            snap = _market_snapshot(conn, plan["code"], trade_date, "09:35")
             if not snap:
                 continue
             original = _rules(conn, plan["id"])
@@ -205,6 +192,8 @@ def _apply_ai_decision(conn, plan, proposal: dict, slot: str, market_price: floa
             continue
         action = change.get("action")
         if action == "pause":
+            if rule["priority"] == "risk":
+                continue  # Neither MA55 nor AI can suppress a hard risk alert.
             conn.execute("""UPDATE watch_rules SET paused=1,state='suspended',pause_source='calibration',
                          state_changed_at=?,revision_reason=? WHERE id=?""", (_now_text(), reason, rule_id))
             applied.append({"rule_id": rule_id, "action": "pause"})
@@ -214,7 +203,7 @@ def _apply_ai_decision(conn, plan, proposal: dict, slot: str, market_price: floa
             except (TypeError, ValueError):
                 continue
             max_delta = old * 0.01
-            if new_value == old or abs(new_value - old) > max_delta:
+            if not math.isfinite(new_value) or new_value == old or abs(new_value - old) > max_delta:
                 continue
             if (rule["priority"] == "risk" or rule["type"] == "breakdown") and new_value < old:
                 continue  # 风险线只允许收紧（上移）
@@ -258,6 +247,32 @@ def _apply_ai_decision(conn, plan, proposal: dict, slot: str, market_price: floa
             "message": message, "triggered_at": now, "read_at": None}
 
 
+@lru_cache(maxsize=1)
+def _ma55_skill():
+    # Scoped to calibration; no runtime dependency on a Downloads file or a global chat skill.
+    return (SKILLS_DIR / "monitor" / "a-share-ma55.md").read_text(encoding="utf-8")
+
+
+def _ma55_evidence(conn, code, day, as_of):
+    """No fetch here. A late calibration must not learn a bar verified after its input clock."""
+    try:
+        code = monitor_code(code)
+    except ValueError:
+        return None
+    row = conn.execute("SELECT context_json FROM ma55_subscriptions WHERE code=? AND enabled=1", (code,)).fetchone()
+    ctx = live55_context(row[0]) if row else {}
+    last = ctx.get("last") or {}
+    if ctx.get("version") != MA55_VERSION or ctx.get("day") != day or not isinstance(last, dict):
+        return None
+    cutoff = dt.datetime.fromisoformat(f"{day} {as_of}").replace(tzinfo=TZ)
+    eligible = (cutoff - dt.timedelta(seconds=120)).strftime(STAMP)
+    expected = max((t for t in ends(day, "15min") if t <= eligible), default=None)
+    verified_at = last.get("verified_at")
+    if expected and last.get("as_of") == expected and isinstance(verified_at, str) and verified_at <= cutoff.strftime(STAMP):
+        return last
+    return None
+
+
 def run_ai_calibration(trade_date: str, slot: str) -> int:
     conn = sqlite3.connect(DB_PATH)
     conn.row_factory = sqlite3.Row
@@ -265,7 +280,7 @@ def run_ai_calibration(trade_date: str, slot: str) -> int:
     payload, plan_by_code, market_price_by_code = [], {}, {}
     available_cash = get_available_cash()
     for plan in plans:
-        snap = _market_snapshot(conn, plan["code"], trade_date)
+        snap = _market_snapshot(conn, plan["code"], trade_date, slot)
         if not snap:
             continue
         rules = _rules(conn, plan["id"])
@@ -274,7 +289,9 @@ def run_ai_calibration(trade_date: str, slot: str) -> int:
         price = float(snap.get("price") or 0)
         payload.append({"code": plan["code"], "name": plan["name"], "bias": plan["bias"],
                         "summary": plan["summary"], "market": snap, "rules": rules,
-                        "technical_context": build_watch_context(conn, plan["code"], trade_date),
+                        "ma55_closed": _ma55_evidence(conn, plan["code"], trade_date, min(slot, snap["last_time"])),
+                        "technical_context": build_watch_context(conn, plan["code"], trade_date,
+                            now=dt.datetime.fromisoformat(f"{trade_date} {snap['last_time']}")),
                         "position": {"holding": quantity > 0, "quantity": quantity,
                                      "cost_price": float(portfolio.get("cost") or 0)},
                         "account": {"available_cash": available_cash,
@@ -294,7 +311,7 @@ def run_ai_calibration(trade_date: str, slot: str) -> int:
                   "不得临时创造新买点，不得追涨。available_cash是全账户共享现金，不可对多只股票重复分配；"
                   "不足一手（100股）时必须暂停买入/补仓机会。reason必须明确写出买入、补仓、持有、减仓或放弃机会"),
     }.get(slot, "根据当前走势决定继续、降级或失效")
-    system_prompt = f"""你是A股盘中计划校准器。以下仅注入量价、分时和风控方法论：\n{skills}\n
+    system_prompt = f"""你是A股盘中计划校准器。以下是量价、分时和风控方法参考：\n{skills}\n{_ma55_skill()}\n
 只输出JSON数组，不要Markdown。每只股票输出code、decision、reason、adjustments。
 decision仅允许continue/pause_opportunity/invalidate/tighten_risk。市场状态短暂破坏应使用pause_opportunity；
 后续条件恢复应返回continue并说明恢复依据；只有时间窗口结束、结构根本破坏、明确止损/成交等不可逆情况才允许invalidate。
@@ -304,7 +321,10 @@ technical_context含已收盘日K、日线MACD、分钟量价序列与量能比�
 日线MACD仅作背景，不得冒充盘中MACD。conditions/shadow_result仅影子评估，不能修改其条件，
 也不能仅因影子条件未满足或数据不足暂停机会或作废计划，以免间接把影子条件变成硬门槛。
 如依据原有风控逻辑调整，reason必须引用实际数据；不要根据累计成交量单个数字断言放量。
-不得因量能或MACD不足而暂停风险退出提醒。
+ma55_closed 是独立观察通道截至该时点的已复核东财证据，null 表示不可用；只解释其中的形态、级别与失效条件。
+signals 只代表该根收线匹配，last_matched_today 是此前匹配时间，不等于此刻触发、仍有效或已推送。
+不得用报价、技术背景、历史案例或方法说明推测新55信号；不把55观察转为可执行规则或重复通知。
+不得因黄线位置、55未确认、量能或MACD不足而暂停风险退出提醒。
 state=triggered代表此前已确认，不是此刻首次触发；execution_status=pending仅表示尚未记录成交，不能推断实际未交易。
 triggered_at及followup_reference_price/followup_notified_at提供既有触发和持续走强观察背景；后者只是通知基准，不是新买卖价。
 持续站上原上轨不等于每次校准都重新触发减仓；请结合触发后的走势说明原防守判断是否仍适用。
@@ -345,13 +365,16 @@ reason是AI建议，不得将建议表述为新的规则触发或已经执行的
 
 
 def run_due_calibrations(now: dt.datetime | None = None) -> list[str]:
-    now = now or dt.datetime.now()
+    now = now or dt.datetime.now(TZ)
     if now.weekday() >= 5:
         return []
-    trade_date, hhmm = now.date().isoformat(), now.strftime("%H:%M")
+    trade_date = now.date().isoformat()
+    minute = now.hour * 60 + now.minute
     completed = []
     for due, kind in CALIBRATION_SLOTS:
-        if hhmm < due or not _claim_run(trade_date, due):
+        hour, minutes = map(int, due.split(":"))
+        # Do not replay a missed morning plan (or repeatedly bill a failed model call).
+        if not 0 <= minute - (hour * 60 + minutes) < 3 or not _claim_run(trade_date, due):
             continue
         try:
             count = run_open_calibration(trade_date) if kind == "open" else run_ai_calibration(trade_date, due)

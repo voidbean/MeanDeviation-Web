@@ -2,6 +2,8 @@ import sqlite3
 import time
 import json
 import datetime as _dt
+from uuid import uuid4
+from core.ma55_codes import monitor_code
 from core.watch_conditions import validate_conditions, describe_conditions
 from core.watch_actions import ACTIONS, OBSERVE_ONLY_PHRASES, infer_action
 
@@ -315,6 +317,14 @@ def init_db():
                     FOREIGN KEY(plan_id) REFERENCES watch_plans(id) ON DELETE CASCADE
                 )
             """)
+            _init_live55(conn)
+            # Adopt only already watched securities. A deliberate independent 55 opt-out wins.
+            for (raw,) in conn.execute("SELECT code FROM stock_watchlist WHERE enabled=1").fetchall():
+                try:
+                    code = monitor_code(raw)
+                except ValueError:
+                    continue
+                _set_live55(conn, code, True, initial_only=True)
             conn.commit()
         finally:
             conn.close()
@@ -1044,14 +1054,17 @@ def get_prev_closes(codes: list[str], before_date: str | None = None) -> dict[st
 # ── 次日盯盘 ────────────────────────────────────────────────────────────────
 
 def set_watch_enabled(code: str, enabled: bool) -> None:
-    conn = sqlite3.connect(DB_PATH)
-    conn.execute(
-        "INSERT INTO stock_watchlist(code, enabled, updated_at) VALUES(?, ?, ?) "
-        "ON CONFLICT(code) DO UPDATE SET enabled=excluded.enabled, updated_at=excluded.updated_at",
-        (code, int(enabled), int(time.time())),
-    )
-    conn.commit()
-    conn.close()
+    with sqlite3.connect(DB_PATH, timeout=10) as conn:
+        conn.execute(
+            "INSERT INTO stock_watchlist(code, enabled, updated_at) VALUES(?, ?, ?) "
+            "ON CONFLICT(code) DO UPDATE SET enabled=excluded.enabled, updated_at=excluded.updated_at",
+            (code, int(enabled), int(time.time())),
+        )
+        try:
+            canonical = monitor_code(code)
+        except ValueError:
+            return  # Other watch-plan instruments do not become Eastmoney subscriptions.
+        _set_live55(conn, canonical, enabled)
 
 
 def get_watch_enabled_map(codes: list[str] | None = None) -> dict[str, bool]:
@@ -1394,7 +1407,7 @@ def save_kline55_snapshot(code, period, snapshot, error, db_path=None):
             conn.execute("UPDATE kline55_cache SET last_error=? WHERE code=? AND period=?", (error, code, period))
 
 
-# MA55 live monitoring is opt-in and independent of executable watch plans.
+# The old Tushare ma55_raw_bars / global lease, if present, are never read or deleted.
 def _init_live55(conn):
     conn.executescript("""
         CREATE TABLE IF NOT EXISTS ma55_subscriptions (
@@ -1402,125 +1415,112 @@ def _init_live55(conn):
             enabled_at TEXT NOT NULL, checked_at REAL NOT NULL DEFAULT 0,
             status TEXT NOT NULL DEFAULT '等待首次采集', context_json TEXT,
             watermark TEXT);
-        CREATE TABLE IF NOT EXISTS ma55_raw_bars (
-            code TEXT NOT NULL, period TEXT NOT NULL, time TEXT NOT NULL,
-            payload_json TEXT NOT NULL, source TEXT NOT NULL, fetched_at REAL NOT NULL,
-            PRIMARY KEY(code,period,time));
         CREATE TABLE IF NOT EXISTS ma55_event_keys (
             signal_key TEXT PRIMARY KEY, event_id INTEGER NOT NULL, payload_json TEXT NOT NULL);
-        CREATE TABLE IF NOT EXISTS ma55_worker_lease (
-            id INTEGER PRIMARY KEY CHECK(id=1), until_ts REAL NOT NULL);
+        CREATE TABLE IF NOT EXISTS ma55_polls (
+            code TEXT PRIMARY KEY, slot TEXT NOT NULL, attempts INTEGER NOT NULL,
+            next_at REAL NOT NULL, token TEXT, done INTEGER NOT NULL);
     """)
+
+
+def _set_live55(conn, code, enabled, initial_only=False):
+    now = _dt.datetime.now(_dt.timezone(_dt.timedelta(hours=8))).strftime("%Y-%m-%d %H:%M:%S")
+    status = "等待首次收线复核" if enabled else "已停止"
+    cur = conn.execute("""INSERT OR IGNORE INTO ma55_subscriptions(code,enabled,enabled_at,status)
+                       VALUES(?,?,?,?)""", (code, int(enabled), now, status))
+    if not cur.rowcount and not initial_only:
+        changed = conn.execute("""UPDATE ma55_subscriptions SET enabled=?,enabled_at=?,status=?,
+            checked_at=0,watermark=NULL,context_json=NULL WHERE code=? AND enabled!=?""",
+            (int(enabled), now, status, code, int(enabled))).rowcount
+        if changed:
+            conn.execute("DELETE FROM ma55_polls WHERE code=?", (code,))
 
 
 def live55_subscription(code=None, enabled=None):
     with sqlite3.connect(DB_PATH, timeout=10) as conn:
-        _init_live55(conn)
         if code is not None and enabled is not None:
-            # Re-enabling establishes a new baseline; previously emitted keys survive.
-            conn.execute("""INSERT INTO ma55_subscriptions(code,enabled,enabled_at) VALUES(?,?,?)
-                ON CONFLICT(code) DO UPDATE SET enabled=excluded.enabled,
-                status=CASE WHEN ma55_subscriptions.enabled != excluded.enabled
-                    THEN CASE WHEN excluded.enabled=1 THEN '等待首次采集' ELSE '已停止' END ELSE status END,
-                enabled_at=CASE WHEN ma55_subscriptions.enabled != excluded.enabled
-                    THEN excluded.enabled_at ELSE ma55_subscriptions.enabled_at END,
-                watermark=CASE WHEN ma55_subscriptions.enabled != excluded.enabled
-                    THEN NULL ELSE watermark END""",
-                (code, int(enabled), _dt.datetime.now(_dt.timezone(_dt.timedelta(hours=8))).strftime('%Y-%m-%d %H:%M:%S')))
+            _set_live55(conn, code, enabled)
         conn.row_factory = sqlite3.Row
-        rows = conn.execute('SELECT * FROM ma55_subscriptions' + (' WHERE code=?' if code else ''),
-                            (code,) if code else ()).fetchall()
-        return [dict(r) for r in rows]
+        rows = conn.execute("SELECT code,enabled,enabled_at,checked_at,status,watermark,context_json FROM ma55_subscriptions"
+                            + (" WHERE code=?" if code else ""), (code,) if code else ())
+        subscriptions = []
+        for row in rows:
+            item = dict(row)
+            last = live55_context(item.pop("context_json")).get("last")
+            item["last_closed"] = ({k: last.get(k) for k in ("as_of", "verified_at", "hour_as_of",
+                "close", "ma55_15min", "ma55_60min", "vwap_reference")} if isinstance(last, dict) else None)
+            subscriptions.append(item)
+        return subscriptions
 
 
-def live55_claim(now, lease_seconds=180):
+def live55_context(raw):
+    try:
+        value = json.loads(raw or "{}")
+    except (ValueError, TypeError):
+        return {}
+    return value if isinstance(value, dict) else {}
+
+
+def live55_claim(slot, now, max_attempts, lease_seconds=70):
+    """Claim one due symbol, not the whole watchlist. No HTTP under the write lock."""
     with sqlite3.connect(DB_PATH, timeout=10) as conn:
-        _init_live55(conn)
-        conn.execute('BEGIN IMMEDIATE')
-        row = conn.execute('SELECT until_ts FROM ma55_worker_lease WHERE id=1').fetchone()
-        if row and row[0] > now:
-            return None
         conn.row_factory = sqlite3.Row
-        row = conn.execute('SELECT * FROM ma55_subscriptions WHERE enabled=1 ORDER BY checked_at,code LIMIT 1').fetchone()
+        conn.execute("BEGIN IMMEDIATE")
+        row = conn.execute("""SELECT s.code,s.context_json,p.slot,p.attempts FROM ma55_subscriptions s
+            LEFT JOIN ma55_polls p USING(code) WHERE s.enabled=1 AND COALESCE(p.next_at,0)<=?
+            AND (p.slot IS NULL OR p.slot<? OR (p.slot=? AND p.done=0 AND p.attempts<?))
+            ORDER BY CASE WHEN p.slot=? THEN p.attempts ELSE 0 END,s.checked_at,s.code LIMIT 1""",
+            (now, slot, slot, max_attempts, slot)).fetchone()
         if not row:
             return None
-        conn.execute('INSERT OR REPLACE INTO ma55_worker_lease VALUES(1,?)', (now + lease_seconds,))
-        conn.execute('UPDATE ma55_subscriptions SET checked_at=? WHERE code=?', (now, row['code']))
-        return dict(row)
+        token = uuid4().hex
+        attempts = row["attempts"] + 1 if row["slot"] == slot else 1
+        conn.execute("INSERT OR REPLACE INTO ma55_polls VALUES(?,?,?,?,?,0)",
+                     (row["code"], slot, attempts, now + lease_seconds, token))
+        conn.execute("UPDATE ma55_subscriptions SET checked_at=? WHERE code=?", (now, row["code"]))
+        return {"code": row["code"], "context": live55_context(row["context_json"]),
+                "slot": slot, "attempt": attempts, "token": token}
 
 
-def live55_save_bars(code, period, bars, source, replace_range=None):
+def live55_finish(job, context, now, status, retry_at, result=None):
+    """Atomically fence the lease, record both channels and their keys, then move the cursor."""
+    code = job["code"]
+    stamp = now.strftime("%Y-%m-%d %H:%M:%S")
+    events = []
     with sqlite3.connect(DB_PATH, timeout=10) as conn:
-        _init_live55(conn)
-        if replace_range:
-            conn.execute('DELETE FROM ma55_raw_bars WHERE code=? AND period=? AND time>=? AND time<=?',
-                         (code, period, *replace_range))
-        conn.executemany('''INSERT INTO ma55_raw_bars VALUES(?,?,?,?,?,?)
-            ON CONFLICT(code,period,time) DO UPDATE SET payload_json=excluded.payload_json,
-            source=excluded.source,fetched_at=excluded.fetched_at''',
-            [(code, period, b['time'], json.dumps(b, allow_nan=False), source, time.time()) for b in bars])
-
-
-def live55_load_bars(code, period):
-    with sqlite3.connect(DB_PATH, timeout=10) as conn:
-        _init_live55(conn)
-        return [json.loads(r[0]) for r in conn.execute('''SELECT payload_json FROM ma55_raw_bars
-            WHERE code=? AND period=? ORDER BY time''', (code, period))]
-
-
-def live55_update(code, status, context=None):
-    with sqlite3.connect(DB_PATH, timeout=10) as conn:
-        _init_live55(conn)
-        if context is None:
-            conn.execute('UPDATE ma55_subscriptions SET status=? WHERE code=? AND enabled=1', (status, code))
-        else:
-            conn.execute('UPDATE ma55_subscriptions SET status=?,context_json=? WHERE code=? AND enabled=1',
-                         (status, json.dumps(context, allow_nan=False), code))
-
-
-def live55_record(code, analysis, now):
-    """Commit dedup key + notification + watermark in ONE transaction, then publish.
-
-    First valid evaluation only establishes baseline. Stale/gap-recovered signals
-    are not replayed; a same-candle duplicate never receives a new event ID.
-    """
-    emitted = []
-    as_of = analysis.get('as_of')
-    if not as_of:
-        return emitted
-    with sqlite3.connect(DB_PATH, timeout=10) as conn:
-        _init_live55(conn)
-        conn.execute('BEGIN IMMEDIATE')
-        sub = conn.execute('SELECT enabled,watermark,enabled_at FROM ma55_subscriptions WHERE code=?', (code,)).fetchone()
-        if not sub or not sub[0]:
-            return emitted
-        previous = sub[1]
-        if previous and as_of > previous:
-            for event in analysis.get('events', []):
-                if event['time'] != as_of or event['time'] <= sub[2]:
-                    continue
-                stamp = _dt.datetime.strptime(event['time'], '%Y-%m-%d %H:%M:%S').replace(tzinfo=now.tzinfo)
-                if not 0 <= (now - stamp).total_seconds() <= 600:
-                    continue
-                if conn.execute('SELECT 1 FROM ma55_event_keys WHERE signal_key=?', (event['id'],)).fetchone():
-                    continue
-                message = event['title'] + ' · K线 ' + event['time'] + ' · 已收线形态匹配，仅供观察，不是买卖指令。'
-                # rule_id=0 is reserved for non-executable strategy observations.
-                cur = conn.execute('''INSERT INTO watch_events(rule_id,code,name,event_type,priority,price,message,triggered_at)
-                    VALUES(0,?,'','ma55_signal','normal',?,?,?)''',
-                    (code, event['close'], message, now.strftime('%Y-%m-%d %H:%M:%S')))
-                conn.execute('INSERT INTO ma55_event_keys VALUES(?,?,?)',
-                             (event['id'], cur.lastrowid, json.dumps(event, ensure_ascii=False, allow_nan=False)))
-                emitted.append(dict(id=cur.lastrowid, code=code, name='', event_type='ma55_signal',
-                    priority='normal', price=event['close'], message=message,
-                    triggered_at=now.strftime('%Y-%m-%d %H:%M:%S'), strategy_source='ma55',
-                    execution_status='observe', action=None))
-        if previous is None or as_of > previous:
-            conn.execute('UPDATE ma55_subscriptions SET watermark=? WHERE code=?', (as_of, code))
-    return emitted
-
-
-def live55_release(next_at):
-    with sqlite3.connect(DB_PATH, timeout=10) as conn:
-        _init_live55(conn)
-        conn.execute('UPDATE ma55_worker_lease SET until_ts=? WHERE id=1', (next_at,))
+        conn.execute("BEGIN IMMEDIATE")
+        claimed = conn.execute("""UPDATE ma55_polls SET next_at=?,token=NULL,done=?
+            WHERE code=? AND slot=? AND token=?""",
+            (retry_at, int(result is not None), code, job["slot"], job["token"])).rowcount
+        sub = conn.execute("SELECT enabled,enabled_at,watermark FROM ma55_subscriptions WHERE code=?", (code,)).fetchone()
+        if not claimed or not sub or not sub[0]:
+            return []
+        watermark = sub[2]
+        if result is not None:
+            at = result["as_of"]
+            if at != job["slot"] or (watermark and at < watermark):
+                raise ValueError("55线收线水位不符")
+            age = (now - _dt.datetime.strptime(at, "%Y-%m-%d %H:%M:%S").replace(tzinfo=now.tzinfo)).total_seconds()
+            if not context.get("baselined") or not watermark:
+                status += " · 首次基线，不补推"
+            elif not 0 <= age <= 600:
+                status += " · 时点过期，不补推"
+            elif at > max(watermark, sub[1]):
+                for event in result["events"]:
+                    if event["time"] != at or conn.execute(
+                            "SELECT 1 FROM ma55_event_keys WHERE signal_key=?", (event["id"],)).fetchone():
+                        continue
+                    message = f"{event['title']} · K线 {at} · {event['detail']}。已收线观察，非成交指令。"
+                    cur = conn.execute("""INSERT INTO watch_events(rule_id,code,name,event_type,priority,
+                        price,message,triggered_at) VALUES(0,?,'','ma55_signal','normal',?,?,?)""",
+                        (code, event["close"], message, stamp))
+                    conn.execute("INSERT INTO ma55_event_keys VALUES(?,?,?)",
+                                 (event["id"], cur.lastrowid, json.dumps(event, ensure_ascii=False, allow_nan=False)))
+                    events.append(dict(id=cur.lastrowid, code=code, name="", event_type="ma55_signal",
+                        priority="normal", price=event["close"], message=message, triggered_at=stamp,
+                        strategy_source="ma55", observation_only=True, execution_status="observe", action=None))
+            context.update(baselined=True, last={**result["summary"], "verified_at": stamp})
+            watermark = at
+        conn.execute("UPDATE ma55_subscriptions SET watermark=?,context_json=?,status=? WHERE code=?",
+                     (watermark, json.dumps(context, ensure_ascii=False, allow_nan=False), status, code))
+    return events
