@@ -50,7 +50,8 @@
     function addEvent(item, popup) {
         const previous = seen.get(item.id);
         seen.set(item.id, item); lastId = Math.max(lastId, item.id || 0);
-        unread = [...seen.values()].filter(x => !x.read_at).length;
+        if (previous && !previous.read_at) unread--;
+        if (!item.read_at) unread++;
         const row = document.createElement('div');
         row.id = 'monitor-event-' + item.id;
         row.className = 'list-group-item list-group-item-action';
@@ -97,7 +98,13 @@
         if (!observationOnly && item.last_execution_id) button('撤销最近成交', () => undo(item));
         row.append(buttons);
         const old = document.getElementById(row.id);
-        if (old) old.replaceWith(row); else document.getElementById('monitor-event-list').prepend(row);
+        if (old) old.replaceWith(row);
+        else {
+            const list = document.getElementById('monitor-event-list');
+            const eventId = el => Number(el.id.slice('monitor-event-'.length));
+            if (!list.firstElementChild || item.id > eventId(list.firstElementChild)) list.prepend(row);
+            else list.insertBefore(row, Array.from(list.children).find(el => eventId(el) < item.id) || null);
+        }
         updateBadge();
         if (popup && !previous && !item.silent_update) {
             const box = document.createElement('div');
@@ -110,15 +117,59 @@
         }
     }
 
-    async function catchUp() {
-        const response = await fetch('/api/watch_events?after_id=0&limit=50');
-        if (!response.ok) return;
+    const pageSize = 50;
+    let cursor = null, pending = null, pushed = null, connectionEpoch = 0;
+    async function readPage(after, limit, incremental) {
+        const params = new URLSearchParams({after_id: after, limit});
+        // 已同步过空列表时，游标 0 表示从头补发；历史接口的 after_id=0 默认仍取最近一页。
+        if (incremental && !after) params.set('oldest_first', 'true');
+        const response = await fetch('/api/watch_events?' + params);
+        if (!response.ok) throw new Error('盯盘事件读取失败');
         const data = await response.json();
-        data.events.forEach(item => addEvent(item, false));
+        for (const item of data.events) {
+            if (!pushed.has(item.id)) addEvent(item, false); // 查询期间的 SSE 更新更新鲜
+        }
         renderHealth(data.health);
+        return data.events;
+    }
+
+    function syncEvents(recent = false) {
+        if (pending) return pending;
+        pushed = new Set();
+        const epoch = connectionEpoch;
+        pending = (async () => {
+            let after = cursor, covered = cursor || 0, until = Infinity;
+            if (recent || after === null) {
+                // 重连/记账要同步既有 ID 的已读、合并提醒和执行状态，不能只取新 ID。
+                const latest = await readPage(0, pageSize, false);
+                if (latest.length) covered = Math.max(covered, latest[latest.length - 1].id);
+                until = latest.length === pageSize ? latest[0].id - 1 : 0;
+            }
+            while (after !== null && after < until) {
+                const limit = Math.min(pageSize, until - after);
+                const page = await readPage(after, limit, true);
+                if (page.length) covered = Math.max(covered, page[page.length - 1].id);
+                if (page.length < limit) break;
+                after = page[page.length - 1].id;
+            }
+            // 握手可能晚于 HTTP 快照：中途新连的 SSE 即使先送来了大 ID，也不能跳过断档。
+            cursor = epoch === connectionEpoch && stream && stream.readyState === EventSource.OPEN ? Math.max(covered, lastId) : covered;
+        })().catch(() => {
+            document.getElementById('monitor-health').textContent = '事件同步失败，等待重试';
+            needsSync = true;
+        }).finally(() => { pending = null; pushed = null; });
+        return pending;
+    }
+
+    // 记账、撤销等操作可能与旧查询重叠：等它完成后再读，不能复用操作前的结果。
+    async function catchUp() {
+        if (pending) await pending;
+        return syncEvents(true);
     }
 
     window.markMonitorRead = async function() {
+        // 其他标签页可能已记账/撤销；真正打开面板时才重新核对已有事件。
+        await (pending || syncEvents(true));
         seen.forEach(item => item.read_at = item.read_at || new Date().toISOString());
         unread = 0; updateBadge();
         await fetch('/api/watch_events/read', {method:'POST', headers:{'Content-Type':'application/json'},
@@ -252,10 +303,44 @@
             await catchUp();
         } catch (error) { alert(error.message); }
     }
-    catchUp();
-    setInterval(catchUp, 60000);
-    const stream = new EventSource('/monitor_stream');
-    stream.onopen = catchUp;
-    stream.onmessage = event => addEvent(JSON.parse(event.data), true);
+    let opened = false, needsSync = false, healthBusy = false;
+    const stream = typeof EventSource === 'function' ? new EventSource('/monitor_stream') : null;
+    if (stream) {
+        stream.onopen = async () => {
+            // 正常首连只取一次；长连接慢或不可用时，下面的定时器仍能独立加载历史。
+            connectionEpoch++;
+            const reconnect = opened;
+            opened = true;
+            if (pending) await pending;
+            needsSync = false;
+            await syncEvents(reconnect);
+        };
+        stream.onmessage = event => {
+            const item = JSON.parse(event.data);
+            if (pushed) pushed.add(item.id);
+            addEvent(item, true);
+            if (!pending && cursor !== null && !needsSync) cursor = Math.max(cursor, item.id);
+        };
+        stream.onerror = () => { connectionEpoch++; };
+    }
+    async function tick() {
+        if (pending || healthBusy) return;
+        if (cursor === null || needsSync || !stream || stream.readyState !== EventSource.OPEN) {
+            const reconcile = needsSync;
+            needsSync = false;
+            await syncEvents(reconcile);
+        } else {
+            // 正常有 SSE 推送时只查行情健康，不再每分钟重读同一批历史提醒。
+            healthBusy = true;
+            try {
+                const response = await fetch('/api/watch_health');
+                if (response.ok) renderHealth(await response.json());
+            } catch { /* 下一轮重试，不影响 SSE。 */ }
+            finally { healthBusy = false; }
+        }
+    }
+    if (stream) setTimeout(() => { if (!opened && cursor === null) syncEvents(); }, 2000);
+    else syncEvents();
+    setInterval(tick, 60000);
 })();
 </script>

@@ -145,7 +145,7 @@ Describe what each tool measures; do not embed a market forecast, trader identit
 
 - **`.env` path**: always the root-level `.env`. `core/config.py` loads it at import time. `routes/main.py` writes to it via `_ENV_PATH = os.path.join(os.path.dirname(__file__), "..", ".env")`. Never write to `routes/.env` or any subdirectory `.env`.
 - **`COMMON_STOCKS` hot-reload**: `POST /update_common_stocks` writes root `.env` then calls `load_dotenv(override=True)` to update in-process globals without restart.
-- **Stock code normalization**: `to_ts_code()` in `core/strategy.py` converts `600519` / `sh600519` / `600519.SH` → Tushare Pro format. `fetch_history.py` has its own copy — keep in sync.
+- **Stock code normalization**: `to_ts_code()` in `core/stock_codes.py` (re-exported by `core/strategy.py`) converts `600519` / `sh600519` / `600519.SH` → Tushare Pro format. `fetch_history.py` has its own copy — keep in sync.
 - **SSE streaming**: `call_ai_model_streaming()` is a sync generator run in a `threading.Thread`; events pass through `queue.Queue` to the async FastAPI generator. Both `/ai_stream` and `/ai_chat` use this pattern. Heartbeat comment sent every 15s.
 - **AI timeout**: `call_ai_model_with_tools()` uses 180s; `MAX_TOOL_ROUNDS=5` prevents infinite loops.
 - **Schema migrations**: inline in `init_db()` via `try/except` around `ALTER TABLE` (SQLite has no `ADD COLUMN IF NOT EXISTS`).

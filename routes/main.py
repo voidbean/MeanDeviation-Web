@@ -4,6 +4,8 @@ routes_main.py — 主应用路由
 """
 from services.market_context import MARKET_GUIDANCE
 from services.portfolio import build_portfolio_overview
+from services.watchlist import watchlist_status
+from functools import lru_cache
 import asyncio
 import json
 import os
@@ -26,7 +28,7 @@ from core.db import (
     save_temp_result, load_temp_result,
     get_stock_analysis_history, get_index_market_data, get_index_trend_chart_data,
     get_stock_tag, set_stock_tag, get_all_stock_tags, get_distinct_tags,
-    get_all_holdings, get_prev_close,
+    get_all_holdings, get_prev_close, get_watchlist_names,
     get_prev_closes,
     set_watch_enabled, get_watch_enabled_map, save_watch_plans, get_watch_plans,
     activate_watch_plans, get_recent_watch_events,
@@ -164,25 +166,18 @@ def _update_env_key(path: str, key: str, value: str) -> None:
 
 
 def build_common_stocks_with_name():
-    import tushare as ts
-    from core.db import get_cached_name, set_cached_name
-    entries = []
-    codes = [item.get("code") for item in COMMON_STOCKS if item.get("code")]
+    codes = [item["code"] for item in COMMON_STOCKS if item.get("code")]
+    names = get_watchlist_names(codes)
     tag_map = get_all_stock_tags(codes)
     watch_map = get_watch_enabled_map(codes)
-    for code in codes:
-        name = get_cached_name(code)
-        if not name:
-            try:
-                df = ts.get_realtime_quotes(code)
-                if df is not None and not df.empty:
-                    name = str(df.loc[0, "name"])
-                    set_cached_name(code, name)
-            except Exception:
-                pass
-        entries.append({"code": code, "name": name, "tag": tag_map.get(code, ""),
-                        "watch_enabled": watch_map.get(code, False)})
-    return entries
+    return [{"code": c, "name": names.get(c) or "", "tag": tag_map.get(c, ""),
+             "watch_enabled": watch_map.get(c, False)} for c in codes]
+
+
+@lru_cache(maxsize=2)
+def _watchlist_session(day):
+    # 每个候选交易日只判定一次；沿用项目缺少 trade_cal 时的工作日降级。
+    return _next_trade_date(day - _dt.timedelta(days=1))
 
 
 # ── 路由注册 ─────────────────────────────────────────────────────────────────
@@ -194,7 +189,7 @@ def register(app, templates):
 def _register_routes(app, templates):
 
     @app.get("/", response_class=HTMLResponse)
-    async def read_root(request: Request, result_id: str = None):
+    def read_root(request: Request, result_id: str = None):
         defaults = {
             "common_stocks":   build_common_stocks_with_name(),
             "tag_suggestions": get_distinct_tags(),
@@ -473,6 +468,7 @@ action须与message一致；首次建仓和补仓必须是独立动作，不能�
 
         async def generate():
             try:
+                yield ": connected\n\n"  # 立即建立 SSE，首屏无须等待第一条提醒或 15 秒心跳。
                 while not await request.is_disconnected():
                     try:
                         event = await asyncio.to_thread(q.get, True, 15)
@@ -505,11 +501,16 @@ action须与message一致；首次建仓和补仓必须是独立动作，不能�
         return result
 
     @app.get("/api/watch_events", response_class=JSONResponse)
-    async def watch_events(after_id: int = 0, limit: int = 50):
+    def watch_events(after_id: int = 0, limit: int = 50, oldest_first: bool = False):
         from services.monitor import get_monitor_health
-        events = get_recent_watch_events(max(1, min(limit, 100)), max(0, after_id))
+        events = get_recent_watch_events(max(1, min(limit, 100)), max(0, after_id), oldest_first=oldest_first)
         events.reverse()
         return {"ok": True, "events": events, "health": get_monitor_health()}
+
+    @app.get("/api/watch_health")
+    def watch_health():
+        from services.monitor import get_monitor_health
+        return get_monitor_health()
 
     @app.post("/api/watch_events/read", response_class=JSONResponse)
     async def read_watch_events(request: Request):
@@ -519,58 +520,9 @@ action须与message一致；首次建仓和补仓必须是独立动作，不能�
         return {"ok": True, "count": count}
 
     @app.get("/api/common_stocks_status")
-    async def common_stocks_status():
-        """返回所有自选股的实时信号和关键价位，用于自选股列表异步刷新。"""
-        import concurrent.futures
-
-        def _fetch(item):
-            code = item.get("code")
-            if not code:
-                return None
-            try:
-                res = calculate_8848(code)
-                if res.get("status") != "success":
-                    return {"code": code, "error": True}
-                # 止损价：有持仓用 cost*0.93，无持仓用 stage_low（若有），否则 None
-                stop_loss = None
-                cost = res.get("cost_price", 0)
-                stage_low = res.get("stage_low", 0)
-                stage_high = res.get("stage_high", 0)
-                if cost > 0:
-                    stop_loss = round(cost * 0.93, 2)
-                elif stage_low > 0:
-                    stop_loss = round(stage_low, 2)
-
-                tooltip_parts = []
-                if res.get("stage_params_set"):
-                    tooltip_parts.append(f"区间 {stage_low}~{stage_high}")
-                    tooltip_parts.append(f"F382={res['f382']} F618={res['f618']} F786={res['f786']}")
-                if stop_loss is not None:
-                    tooltip_parts.append(f"止损 {stop_loss}")
-                if cost > 0:
-                    tooltip_parts.append(f"成本 {cost}")
-
-                return {
-                    "code": code,
-                    "signal": res["signal"],
-                    "advice_class": res["advice_class"],
-                    "current_price": res["current_price"],
-                    "stop_loss": stop_loss,
-                    "tooltip": " | ".join(tooltip_parts),
-                    "error": False,
-                }
-            except Exception:
-                return {"code": code, "error": True}
-
-        loop = asyncio.get_event_loop()
-        items = [item for item in COMMON_STOCKS if item.get("code")]
-        with concurrent.futures.ThreadPoolExecutor(max_workers=8) as pool:
-            results = await loop.run_in_executor(
-                None,
-                lambda: list(pool.map(_fetch, items)),
-            )
-        results = [r for r in results if r is not None]
-        return JSONResponse({"stocks": results})
+    def common_stocks_status():
+        codes = [item["code"] for item in COMMON_STOCKS if item.get("code")]
+        return watchlist_status(codes, local_now(), _watchlist_session)
 
     @app.post("/update_portfolio", response_class=HTMLResponse)
     async def update_portfolio(

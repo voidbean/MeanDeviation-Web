@@ -4,7 +4,9 @@ import json
 import datetime as _dt
 from contextlib import closing
 from uuid import uuid4
+from typing import NamedTuple
 from core.ma55_codes import monitor_code
+from core.stock_codes import ledger_code
 from core.watch_conditions import validate_conditions, describe_conditions
 from core.watch_actions import ACTIONS, OBSERVE_ONLY_PHRASES, infer_action
 
@@ -52,6 +54,8 @@ def init_db():
                     updated_at INTEGER
                 )
             """)
+            # 首屏按证券取最近一条日线；原主键 (date, code) 不能按证券定位。
+            conn.execute("CREATE INDEX IF NOT EXISTS daily_records_code_date ON daily_records(code,date)")
             conn.commit()
             conn.execute("""
                 CREATE TABLE IF NOT EXISTS query_history (
@@ -117,6 +121,8 @@ def init_db():
                     created_at    TEXT    DEFAULT (datetime('now','localtime'))
                 )
             """)
+            conn.execute("""CREATE INDEX IF NOT EXISTS trade_log_buy_day ON trade_log(substr(trade_time,1,10))
+                            WHERE direction='买入'""")
             conn.commit()
             conn.execute("""
                 CREATE TABLE IF NOT EXISTS ai_conversations (
@@ -354,6 +360,56 @@ def get_cached_name(code: str) -> str:
     return ""
 
 
+def get_watchlist_names(codes: list[str]) -> dict:
+    if not codes:
+        return {}
+    with closing(sqlite3.connect(DB_PATH)) as conn:
+        return dict(conn.execute(
+            f"SELECT code,name FROM stock_name_cache WHERE code IN ({','.join('?' for _ in codes)})", codes))
+
+
+def get_watchlist_positions(codes: list[str]) -> dict:
+    if not codes:
+        return {}
+    with closing(sqlite3.connect(DB_PATH)) as conn:
+        conn.row_factory = sqlite3.Row
+        return {r["code"]: r for r in conn.execute(
+            f"""SELECT code,cost_price,quantity,max_price,stage_high,stage_low FROM portfolio
+                WHERE code IN ({','.join('?' for _ in codes)})""", codes)}
+
+
+class WatchlistQuote(NamedTuple):
+    price: float
+    high: float
+    as_of: str
+    source: str
+    name: str | None
+
+
+def get_watchlist_cached_quotes(codes: list[str], today: str) -> dict[str, WatchlistQuote]:
+    """一批索引定位；同日优先有采样时间的分钟价，日线只声明日期，不冒充最终收盘。"""
+    if not codes:
+        return {}
+    with closing(sqlite3.connect(DB_PATH)) as conn:
+        rows = conn.execute(f"""
+            WITH requested(code) AS (VALUES {','.join('(?)' for _ in codes)})
+            SELECT r.code,m.date,m.time,m.price,m.high,d.date,d.close,d.high,d.name
+            FROM requested r
+            LEFT JOIN intraday_snapshots m ON m.rowid=(
+                SELECT rowid FROM intraday_snapshots WHERE code=r.code AND date<=? AND price>0
+                ORDER BY date DESC,time DESC LIMIT 1)
+            LEFT JOIN daily_records d ON d.rowid=(
+                SELECT rowid FROM daily_records WHERE code=r.code AND date<=? AND close>0
+                ORDER BY date DESC LIMIT 1)""", [*codes, today, today])
+        quotes = {}
+        for code, md, minute, mp, mh, dd, dp, dh, name in rows:
+            if md and (not dd or md >= dd):
+                quotes[code] = WatchlistQuote(mp, mh or mp, f"{md} {minute}", "分钟快照", name)
+            elif dd:
+                quotes[code] = WatchlistQuote(dp, dh or dp, dd, "日线记录", name)
+        return quotes
+
+
 def set_cached_name(code: str, name: str) -> None:
     if not code or not name:
         return
@@ -463,10 +519,11 @@ def get_tplus1_position_snapshot(code: str, trade_date: str | None = None) -> di
     trade_date = trade_date or _dt.date.today().isoformat()
     try:
         conn = sqlite3.connect(DB_PATH)
+        conn.create_function("ledger_code", 1, ledger_code, deterministic=True)
         holding_row = conn.execute("SELECT COALESCE(quantity, 0) FROM portfolio WHERE code=?", (code,)).fetchone()
         today_bought = conn.execute(
-            "SELECT COALESCE(SUM(volume), 0) FROM trade_log WHERE code=? AND direction='买入' AND substr(trade_time,1,10)=?",
-            (code, trade_date),
+            "SELECT COALESCE(SUM(volume), 0) FROM trade_log WHERE direction='买入' AND substr(trade_time,1,10)=? AND ledger_code(code)=?",
+            (trade_date, ledger_code(code)),
         ).fetchone()[0]
         conn.close()
         holding = int(holding_row[0]) if holding_row else 0
@@ -1306,20 +1363,10 @@ def update_watch_rule(rule_id: int, threshold: float, confirmation_minutes: int)
     return changed
 
 
-def get_recent_watch_events(limit: int = 50, after_id: int = 0) -> list[dict]:
-    from core.watch_execution import event_details
-    conn = sqlite3.connect(DB_PATH)
-    rows = conn.execute(
-        """SELECT id,code,name,event_type,priority,price,message,triggered_at,read_at,
-                  max_gain_pct,max_drawdown_pct,evaluated_at
-           FROM watch_events WHERE id > ? ORDER BY id """ + ("ASC" if after_id else "DESC") + " LIMIT ?",
-        (after_id, limit),
-    ).fetchall()
-    if after_id:
-        rows.reverse()
-    result = [event_details(conn, row[0]) for row in rows]
-    conn.close()
-    return result
+def get_recent_watch_events(limit: int = 50, after_id: int = 0, *, oldest_first: bool = False) -> list[dict]:
+    from core.watch_execution import read_event_details
+    with closing(sqlite3.connect(DB_PATH)) as conn:
+        return read_event_details(conn, after_id=after_id, limit=limit, oldest_first=oldest_first)
 
 
 def mark_watch_events_read(up_to_id: int | None = None) -> int:

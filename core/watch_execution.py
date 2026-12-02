@@ -11,6 +11,7 @@ import time
 from decimal import Decimal, ROUND_HALF_UP
 
 from core.db import get_tplus1_position_snapshot
+from core.stock_codes import ledger_code, to_ts_code
 
 
 def _money(value):
@@ -168,7 +169,6 @@ def submit_feedback(db_path, event_id, body):
                      ("completed" if filled + quantity == target or new_quantity == 0 else "partial", target, row["id"]))
         for rule_id in affected[1:]:
             conn.execute("UPDATE watch_rules SET execution_status='disabled' WHERE id=?", (rule_id,))
-        from core.strategy import to_ts_code
         log_id = conn.execute("""INSERT INTO trade_log(code,name,trade_time,direction,price,volume,thought,emotion)
             VALUES(?,?,?,?,?,?,?,'冷静')""", (to_ts_code(row["code"]), row["name"], trade_time.strftime("%Y-%m-%d %H:%M:%S"),
             direction, price, quantity, f"盯盘成交反馈 #{event_id}；费用 {fee:.2f}；请勿再次手动入账")).lastrowid
@@ -216,24 +216,56 @@ def undo_execution(db_path, execution_id):
         conn.close()
 
 
+def read_event_details(conn, *, after_id=0, limit=50, oldest_first=False, event_id=None):
+    """先取有界事件页，再按规则、股票和交易日期汇总；整页和 SSE 共用同一读口径。"""
+    if event_id is not None:
+        page, params = "SELECT * FROM watch_events WHERE id=?", (event_id,)
+    else:
+        order = "ASC" if after_id or oldest_first else "DESC"  # 游标必须取紧随其后的 N 条，不能跳过积压
+        page = f"SELECT * FROM watch_events WHERE id>? ORDER BY id {order} LIMIT ?"
+        params = (after_id, limit)
+    conn.create_function("ledger_code", 1, ledger_code, deterministic=True)
+    cur = conn.execute(f"""
+        WITH page AS ({page}),
+        events AS (
+            SELECT e.*,r.action,r.execution_status,r.target_quantity,r.snooze_until,
+                   r.ignore_until_recovery,p.trade_date
+            FROM page e LEFT JOIN watch_rules r ON r.id=e.rule_id
+                        LEFT JOIN watch_plans p ON p.id=r.plan_id
+        ), fills AS (
+            SELECT rule_id,SUM(quantity) filled_quantity,MAX(id) last_execution_id
+            FROM watch_executions WHERE voided_at IS NULL AND rule_id IN (SELECT rule_id FROM page)
+            GROUP BY rule_id
+        ), buy_keys AS (
+            SELECT DISTINCT ledger_code(code) AS security,COALESCE(NULLIF(trade_date,''),date('now','localtime')) AS day
+            FROM events WHERE event_type!='ma55_signal'
+        ), buys AS (
+            SELECT ledger_code(t.code) AS security,substr(t.trade_time,1,10) AS day,SUM(t.volume) quantity
+            FROM trade_log t WHERE t.direction='买入' AND substr(t.trade_time,1,10) IN (SELECT day FROM buy_keys)
+              AND (ledger_code(t.code),substr(t.trade_time,1,10)) IN (SELECT security,day FROM buy_keys)
+            GROUP BY security,day
+        )
+        SELECT e.*,COALESCE(f.filled_quantity,0) filled_quantity,f.last_execution_id,
+               COALESCE(h.quantity,0) holding,COALESCE(b.quantity,0) today_bought
+        FROM events e LEFT JOIN fills f ON f.rule_id=e.rule_id
+                      LEFT JOIN portfolio h ON h.code=e.code
+                      LEFT JOIN buys b ON b.security=ledger_code(e.code) AND b.day=COALESCE(NULLIF(e.trade_date,''),date('now','localtime'))
+        ORDER BY e.id DESC""", params)
+    keys = [c[0] for c in cur.description]
+    items = []
+    for row in cur:
+        item = dict(zip(keys, row))
+        item['observation_only'] = item['event_type'] in {'breakout_followup', 'ma55_signal'}
+        if item['event_type'] == 'ma55_signal':
+            item.update(strategy_source='ma55', execution_status='observe', action=None,
+                        holding=None, today_bought=None, sellable_without_tplus1=None)
+        else:
+            item['today_bought'] = max(0, item['today_bought'])
+            item['sellable_without_tplus1'] = max(0, item['holding'] - item['today_bought'])
+        items.append(item)
+    return items
+
+
 def event_details(conn, event_id):
-    cur = conn.execute("""SELECT e.*,r.action,r.execution_status,r.target_quantity,r.snooze_until,
-        r.ignore_until_recovery,p.trade_date,
-        (SELECT COALESCE(SUM(quantity),0) FROM watch_executions x WHERE x.rule_id=e.rule_id AND x.voided_at IS NULL) AS filled_quantity,
-        (SELECT MAX(id) FROM watch_executions x WHERE x.rule_id=e.rule_id AND x.voided_at IS NULL) AS last_execution_id
-        FROM watch_events e LEFT JOIN watch_rules r ON r.id=e.rule_id
-        LEFT JOIN watch_plans p ON p.id=r.plan_id WHERE e.id=?""", (event_id,))
-    row = cur.fetchone()
-    if not row:
-        return None
-    data = dict(zip([c[0] for c in cur.description], row))
-    data['observation_only'] = data['event_type'] in {'breakout_followup', 'ma55_signal'}
-    if data['event_type'] == 'ma55_signal':
-        data.update(strategy_source='ma55', execution_status='observe', action=None,
-                    holding=None, today_bought=None, sellable_without_tplus1=None)
-        return data
-    t1_snapshot = get_tplus1_position_snapshot(data["code"], data["trade_date"])
-    data["holding"] = t1_snapshot["holding"]
-    data["today_bought"] = t1_snapshot["today_bought"]
-    data["sellable_without_tplus1"] = t1_snapshot["sellable_without_tplus1"]
-    return data
+    items = read_event_details(conn, event_id=event_id)
+    return items[0] if items else None

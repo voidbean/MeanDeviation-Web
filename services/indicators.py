@@ -11,6 +11,7 @@ import tushare as ts
 
 import core.config as _cfg
 from core.config import DB_PATH, logger
+from core.stock_codes import sina_batch, watchlist_symbols
 
 _INDEX_RT_CODES = [
     ("sh000001", "000001.SH"),
@@ -37,7 +38,7 @@ def _is_trading_time() -> bool:
 
 def _save_intraday_snapshot(code: str, today: str, now_hhmm: str,
                              price: float, open_: float, high: float, low: float,
-                             cum_vol: float, cum_amount_qianyuan: float) -> None:
+                             cum_vol: float, cum_amount_qianyuan: float, name: str = "") -> None:
     if price == 0 or cum_vol == 0:
         return
     try:
@@ -68,6 +69,14 @@ def _save_intraday_snapshot(code: str, today: str, now_hhmm: str,
                 "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (code, today, now_hhmm, price, open_, high, low, delta_vol, delta_amount),
             )
+            # 动态止盈依赖跨日持仓最高价；不能靠有人打开首页才维护。
+            conn.execute("""UPDATE portfolio SET max_price=?
+                            WHERE code=? AND quantity>0 AND cost_price>0 AND COALESCE(max_price,0)<?""",
+                         (high, code, high))
+            if name:
+                conn.execute("""INSERT INTO stock_name_cache(code,name,updated_at) VALUES(?,?,?)
+                                ON CONFLICT(code) DO UPDATE SET name=excluded.name,updated_at=excluded.updated_at
+                                WHERE stock_name_cache.name IS NOT excluded.name""", (code, name, int(time.time())))
             conn.commit()
         finally:
             conn.close()
@@ -94,10 +103,15 @@ def _fetch_and_save_intraday_snapshots() -> None:
         logger.error("intraday_fetch: 清理旧数据失败 %s", e)
 
     items = [item for item in _cfg.COMMON_STOCKS if item.get("code")]
-    requested = {str(item["code"]).split(".")[0]: str(item["code"]) for item in items}
+    symbols = watchlist_symbols(item["code"] for item in items)
+    requested = sina_batch(symbols)
+    configured = {}
+    for code, symbol in symbols.items():
+        if symbol in requested:
+            configured.setdefault(symbol[2:], []).append(code)
     try:
         # 单次批量请求，避免逐只请求把“一分钟扫描”拖成数分钟。
-        df = ts.get_realtime_quotes(list(requested))
+        df = ts.get_realtime_quotes(requested) if requested else None
     except Exception as e:
         logger.warning("intraday_fetch: 批量实时行情失败 codes=%d %s", len(requested), e)
         df = None
@@ -106,9 +120,9 @@ def _fetch_and_save_intraday_snapshots() -> None:
     if df is not None and not df.empty:
         for _, row in df.iterrows():
             short_code = str(row.get("code", "")).strip()
-            code = requested.get(short_code)
-            if not code:
-                continue
+            codes = configured.get(short_code)
+            if not codes or str(row.get("date", "")) != today:
+                continue  # 不把上一交易日的旧报价盖上今天的快照时间或写入持仓最高价。
             returned.add(short_code)
             try:
                 price      = float(row.get("price") or 0)
@@ -118,10 +132,12 @@ def _fetch_and_save_intraday_snapshots() -> None:
                 cum_vol    = float(row.get("volume") or 0)
                 cum_amount = float(row.get("amount") or 0) / 1000.0
             except Exception as e:
-                logger.warning("intraday_fetch: 解析行情失败 code=%s %s", code, e)
+                logger.warning("intraday_fetch: 解析行情失败 code=%s %s", short_code, e)
                 continue
-            _save_intraday_snapshot(code, today, captured_hhmm, price, open_, high, low, cum_vol, cum_amount)
-    missing = sorted(set(requested) - returned)
+            for code in codes:
+                _save_intraday_snapshot(code, today, captured_hhmm, price, open_, high, low, cum_vol, cum_amount,
+                                        str(row.get("name") or ""))
+    missing = sorted(set(configured) - returned)
     if missing:
         logger.warning("intraday_fetch: 批量行情缺少 %d 只 code=%s", len(missing), ",".join(missing))
 

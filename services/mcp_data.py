@@ -1,6 +1,5 @@
 """Cache-only MCP reads. No upstream requests, AI calls, migrations or business writes."""
 import datetime as dt
-import re
 import sqlite3
 from contextlib import contextmanager
 from pathlib import Path
@@ -8,22 +7,11 @@ from pathlib import Path
 from dotenv import dotenv_values
 
 from core import config
+from core.stock_codes import normalize_code
 from core.strategy import calculate_strategy
 from services.portfolio import build_portfolio_overview
 
 TZ = dt.timezone(dt.timedelta(hours=8))
-
-
-def normalize_code(code: str) -> tuple[str, str]:
-    raw = code.strip().upper()
-    if re.fullmatch(r"(SH|SZ|BJ)\d{6}", raw):
-        raw = raw[2:] + "." + raw[:2]
-    if re.fullmatch(r"\d{6}", raw):
-        market = "SH" if raw.startswith(("5", "6")) else "BJ" if raw.startswith(("4", "8", "92")) else "SZ"
-        raw += "." + market
-    if not re.fullmatch(r"\d{6}\.(SH|SZ|BJ)", raw):
-        raise ValueError("股票代码须为六位数字、sh600519 或 600519.SH 等格式")
-    return raw[:6], raw
 
 
 class SnapshotReader:

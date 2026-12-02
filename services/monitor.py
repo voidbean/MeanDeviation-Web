@@ -496,8 +496,8 @@ def get_monitor_health() -> dict:
     today = dt.date.today().isoformat()
     conn = sqlite3.connect(DB_PATH)
     row = conn.execute(
-        """SELECT MAX(s.time) FROM intraday_snapshots s
-           JOIN stock_watchlist w ON w.code=s.code AND w.enabled=1 WHERE s.date=?""",
+        """SELECT MAX((SELECT MAX(s.time) FROM intraday_snapshots s WHERE s.code=w.code AND s.date=?))
+           FROM stock_watchlist w WHERE w.enabled=1""",
         (today,),
     ).fetchone()
     conn.close()

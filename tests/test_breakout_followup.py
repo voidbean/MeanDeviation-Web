@@ -143,11 +143,9 @@ class BreakoutFollowupTest(unittest.TestCase):
         original = self.trigger()
         submit_feedback(self.path, original["id"], {"action": "fill", "request_id": "completed-entry-followup",
             "direction": "买入", "price": 113.43, "quantity": 100, "trade_time": self.day + "T11:22:00"})
-        # The observation path must accept a T+1-locked snapshot regardless of
-        # how the account provider derives sellability from its trade ledger.
-        with patch("core.watch_execution.get_tplus1_position_snapshot", return_value={
-                "holding": 100, "today_bought": 100, "sellable_without_tplus1": 0}):
-            event = self.followup()
+        # 同一笔真实测试成交以带交易所后缀入账；观察和列表均须识别，不模拟可卖数量。
+        event = self.followup()
+        self.assertEqual(event["today_bought"], 100)
         self.assertEqual(event["execution_status"], "completed")
         self.assertEqual(event["sellable_without_tplus1"], 0)
         self.assertIn("已记录动作完成", event["message"])

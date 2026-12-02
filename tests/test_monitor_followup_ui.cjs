@@ -12,6 +12,7 @@ class Element {
   append(...children) { this.children.push(...children); children.forEach(c=> {if(c.id) nodes.set(c.id,c);}); }
   appendChild(child) { this.append(child); }
   prepend(child) { this.children.unshift(child); if(child.id) nodes.set(child.id,child); }
+  insertBefore(child, ref) { this.children.splice(ref ? this.children.indexOf(ref) : this.children.length,0,child); nodes.set(child.id,child); }
   replaceWith(child) { nodes.set(child.id,child); }
   addEventListener() {}
   querySelector() { return new Element('button'); }

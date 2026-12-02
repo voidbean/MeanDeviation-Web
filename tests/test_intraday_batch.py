@@ -17,6 +17,7 @@ class IntradayBatchFetchTest(unittest.TestCase):
             {"code": "600519", "price": "1500", "open": "1490", "high": "1510", "low": "1480",
              "volume": "2000", "amount": "3000000"},
         ])
+        stocks["date"] = indicators._today_str()
         indexes = pd.DataFrame([
             {"code": "000001", "price": "3900", "open": "3890", "high": "3910", "low": "3880",
              "volume": "3000", "amount": "4000000"},
@@ -35,7 +36,7 @@ class IntradayBatchFetchTest(unittest.TestCase):
                     indicators._fetch_and_save_intraday_snapshots()
 
         self.assertEqual(quotes.call_count, 2)
-        self.assertEqual(quotes.call_args_list[0].args[0], ["000001", "600519"])
+        self.assertEqual(quotes.call_args_list[0].args[0], ["sz000001", "sh600519"])
         self.assertEqual(save.call_count, 5)
 
 

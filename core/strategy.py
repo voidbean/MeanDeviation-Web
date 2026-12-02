@@ -10,6 +10,7 @@ import math
 import tushare as ts
 
 import core.config as _cfg
+from core.stock_codes import to_ts_code
 from core.config import logger, DB_PATH, SKILLS_DIR, pro
 from core.db import (
     get_cached_name, set_cached_name,
@@ -28,23 +29,6 @@ from services.indicators import (
     detect_box_consolidation,
 )
 from services.watch_ma55 import ma55_skill
-
-
-def to_ts_code(code: str) -> str:
-    """将各种格式的股票代码规范化为 Tushare Pro ts_code 格式。"""
-    raw = code.strip().lower()
-    if "." in raw:
-        return raw.upper()
-    elif raw.startswith(("sh", "sz")) and len(raw) >= 8:
-        num = raw[-6:]
-        market = "SH" if raw.startswith("sh") else "SZ"
-        return f"{num}.{market}"
-    elif len(raw) == 6 and raw.isdigit():
-        if raw.startswith(("600", "601", "603", "605", "688", "689")):
-            return f"{raw}.SH"
-        else:
-            return f"{raw}.SZ"
-    return ""
 
 
 _AI_SYSTEM_PREFIX = (

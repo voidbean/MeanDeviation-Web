@@ -1,0 +1,65 @@
+<script>
+document.addEventListener('DOMContentLoaded', () => {
+    if (!document.getElementById('common-stocks-tbody')) return;
+    const status = document.getElementById('watchlist-update-status');
+    const colors = {danger:'danger', warning:'warning text-dark', primary:'primary', info:'info text-dark'};
+    let timer, due = 0, busy = false;
+
+    // 仅请求失败、拿不到服务端交易日历/下次时间时，用北京时间交易时段退避。
+    function retryDelay() {
+        const now = Date.now(), sh = new Date(now + 8 * 3600000);
+        const midnight = now - (sh.getUTCHours()*3600 + sh.getUTCMinutes()*60 + sh.getUTCSeconds())*1000 - sh.getUTCMilliseconds();
+        for (let i = 0; ; i++) {
+            const day = (sh.getUTCDay() + i) % 7;
+            if (!day || day === 6) continue;
+            const start = midnight + i * 86400000;
+            for (const [open, close] of [[570, 690], [780, 900]]) {
+                if (now < start + open * 60000) return start + open * 60000 - now;
+                if (now < start + close * 60000) return 30000;
+            }
+        }
+    }
+
+    async function refresh() {
+        if (busy || document.hidden) return;
+        busy = true;
+        try {
+            const response = await fetch('/api/common_stocks_status');
+            if (!response.ok) throw new Error();
+            const data = await response.json();
+            for (const s of data.stocks) {
+                const cell = document.getElementById('signal-' + s.code);
+                if (!cell) continue;
+                if (s.error) { cell.textContent = '暂无行情'; continue; }
+                const name = document.getElementById('watchlist-name-' + s.code);
+                if (name && s.name) name.textContent = s.name;
+                const badge = document.createElement('span');
+                badge.className = 'badge bg-' + (colors[s.advice_class] || 'secondary');
+                badge.textContent = s.signal;
+                badge.title = s.tooltip;
+                const stamp = document.createElement('small');
+                stamp.className = 'text-muted d-block';
+                stamp.textContent = s.source + ' · ' + s.as_of;
+                cell.replaceChildren(badge, ' ' + s.current_price, stamp);
+            }
+            status.textContent = '';
+            due = data.refresh_after_ms == null ? Infinity : Date.now() + Math.max(1000, data.refresh_after_ms);
+        } catch {
+            status.textContent = '更新失败，稍后重试';
+            due = Date.now() + retryDelay();
+        } finally {
+            busy = false;
+            schedule();
+        }
+    }
+    function schedule() {
+        clearTimeout(timer);
+        if (busy || document.hidden || !Number.isFinite(due)) return;
+        timer = setTimeout(refresh, Math.max(0, due - Date.now()));
+    }
+    document.addEventListener('visibilitychange', schedule);
+    window.addEventListener('pagehide', () => clearTimeout(timer));
+    window.addEventListener('pageshow', schedule);
+    schedule();
+});
+</script>
