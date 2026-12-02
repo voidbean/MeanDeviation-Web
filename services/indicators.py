@@ -816,6 +816,8 @@ def analyze_rousu_lines(records: list, n: int = 10, label: str = "日K") -> list
             "shadow_order":   shadow_order,
             "interpretation": interpretation,
             "body_ratio":     round(body_ratio, 3),
+            "upper_shadow_ratio": round(upper_shadow_ratio, 3),
+            "lower_shadow_ratio": round(lower_shadow_ratio, 3),
             "open_position":  round(open_position, 3),
         })
     return results

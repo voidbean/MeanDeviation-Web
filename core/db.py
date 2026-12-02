@@ -2,6 +2,7 @@ import sqlite3
 import time
 import json
 import datetime as _dt
+from contextlib import closing
 from uuid import uuid4
 from core.ma55_codes import monitor_code
 from core.watch_conditions import validate_conditions, describe_conditions
@@ -632,13 +633,30 @@ def calc_atr(code: str, period: int = 14) -> float | None:
     return round(sum(tr_list[-use_n:]) / use_n, 4)
 
 
+def get_stock_analysis_history(code: str, quote_date: str | None) -> list[dict]:
+    """报价日单列：查询时写入的即时价不是已收盘日线。历史额为千元，量为股/份。"""
+    try:
+        with closing(sqlite3.connect(DB_PATH)) as conn:
+            conn.row_factory = sqlite3.Row
+            rows = conn.execute("""
+                SELECT date, open, high, low, close, avg_price, amount, vol
+                FROM daily_records WHERE code = ?
+                  AND date < COALESCE(date(?), date('now', '+8 hours'))
+                ORDER BY date DESC LIMIT 60
+            """, (code, quote_date)).fetchall()
+            return [dict(r) for r in rows]
+    except sqlite3.Error as exc:
+        logger.warning("get_stock_analysis_history %s: %s", code, exc)
+        return []
+
+
 def get_index_market_data(days: int = 20) -> dict:
     result = {}
     try:
         conn = sqlite3.connect(DB_PATH)
         for ts_code, idx_name in INDEX_CODES:
             cur = conn.execute("""
-                SELECT date, close, high, low, COALESCE(amount, 0), COALESCE(open, close)
+                SELECT date, close, high, low, COALESCE(amount, 0), open
                 FROM daily_records
                 WHERE code = ?
                 ORDER BY date DESC

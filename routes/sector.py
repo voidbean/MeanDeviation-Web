@@ -37,6 +37,18 @@ def _period_return(records: list[dict], days: int) -> float | None:
     return round((latest_close / base_close - 1) * 100, 2)
 
 
+def _sector_volume_ratio(records: list[dict]) -> float | None:
+    """同一指数按日期倒序的日线：最新日成交量 / 此前五条记录的均量。"""
+    window = records[:6]
+    dates = {r["trade_date"] for r in window}
+    if len(dates) != 6 or not all(len(d) == 8 and d.isdigit() for d in dates):
+        return None
+    vols = [r.get("vol") for r in window]
+    if not all(_has_number(v) and v > 0 for v in vols):
+        return None
+    return vols[0] / (sum(vols[1:]) / 5)
+
+
 def _summarize_index_records(records: list[dict]) -> dict:
     """将指数历史压缩为带样本长度的趋势和量能摘要。"""
     if not records:
@@ -101,7 +113,7 @@ def _register_routes(app, templates):
             "你是 A 股板块分析助手。依据本次指数、行业、成分股样本及必要的工具数据，独立判断相对强弱。"
             "区分成交额和净流入；数据覆盖不到的行业、个股或资金去向不要下结论。"
             "涉及交易时，遵守标的交易制度；不得建议将当日买入的普通 A 股股票当日卖出。\n\n"
-            + load_skills()
+            + load_skills(include_volume_price=True)
         )
         user_prompt = build_sector_ai_prompt(sector_data, user_hint=user_hint)
 
@@ -176,6 +188,7 @@ def build_sector_prompt_data() -> dict:
                         "trade_date": str(row.get("trade_date", "")),
                         "close":      float(row.get("close", 0) or 0),
                         "pct_change": float(row["pct_change"]) if _has_number(row.get("pct_change")) else None,
+                        "vol":        float(row["vol"]) if _has_number(row.get("vol")) else None,
                     })
                 logger.info("build_sector_prompt_data: got ths_daily for %d sectors", len(sector_daily))
             else:
@@ -200,6 +213,7 @@ def build_sector_prompt_data() -> dict:
             "pct_change_5d": pct_5d,
             "pct_change_20d": _period_return(records_sorted, 20),
             "pct_change_60d": _period_return(records_sorted, 60),
+            "volume_ratio_1d_prev5": _sector_volume_ratio(records_sorted),
             "days_data":     len(records_sorted),
         })
 
@@ -291,7 +305,8 @@ def build_sector_ai_prompt(data: dict, user_hint: str = "") -> str:
         if records:
             summary = _summarize_index_records(records)
             lines = "\n".join(
-                f"  {r['date']}: 收{r['close']} 高{r['high']} 低{r['low']} 成交额{r['amount_yi']}亿"
+                f"  {r['date']}: 收{r['close']} 高{r['high']} 低{r['low']} "
+                f"成交额（亿元）{r.get('amount_yi') or 'N/A'}"
                 for r in records[:5]
             )
             index_sections.append(
@@ -321,9 +336,11 @@ def build_sector_ai_prompt(data: dict, user_hint: str = "") -> str:
         def perf_line(s: dict) -> str:
             ret1 = f"{s['pct_change_1d']:+.2f}%" if s.get("pct_change_1d") is not None else "N/A"
             ret20 = f"{s['pct_change_20d']:+.2f}%" if s.get("pct_change_20d") is not None else "N/A"
+            ratio = s.get("volume_ratio_1d_prev5")
+            vol = f"{ratio:.2f}倍" if ratio is not None else "N/A（缺有效日量样本）"
             return (f"  {s['name']}（{s['ts_code']}）截至 {s.get('trade_date') or '日期未知'}："
                     f"近5日{s['pct_change_5d']:+.2f}% 近20日{ret20} "
-                    f"最近一日{ret1}（样本{s['days_data']}日）")
+                    f"最近一日{ret1}（样本{s['days_data']}日）；同板块日量比较 {vol}")
 
         perf_lines_5d = "\n".join(perf_line(s) for s in top5d)
         # 弱势板块从全量可排名行业中选取，而不是从涨幅前 20 倒排。
@@ -361,7 +378,7 @@ def build_sector_ai_prompt(data: dict, user_hint: str = "") -> str:
 【北向资金（沪深港通，近5日）】
 {hsgt_text}
 
-【同花顺行业板块涨跌幅排名（多日涨跌幅按窗口首尾收盘计算）】
+【同花顺行业板块涨跌幅排名（多日涨跌幅按窗口首尾收盘计算；日量比较=最新日成交量÷本板块此前5条日线均量，单位均为手，不是成交额或资金净流入）】
 {sector_text}
 
 【涨幅前8板块的成分股抽样（每个板块抽样内换手率前5，非全市场排名）】

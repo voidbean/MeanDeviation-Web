@@ -80,7 +80,7 @@ Single Jinja2 template for the entire UI. Server-side rendered with Form POSTs. 
 Standalone script (not imported by `app.py`) — pulls daily OHLC from Tushare Pro and upserts into `daily_records`. Run manually or via cron.
 
 ### `skills/` directory
-`analysis_discipline.md` is the shared evidence, risk and review guide. Keep dated market opinions, stock picks and fixed allocations out of it; market conclusions come from the current request's data. Personal trading notes live under `personal/`; the specialized `monitor/a-share-ma55.md` is loaded separately for watch plans and calibration, not general stock analysis.
+`analysis_discipline.md` is the shared evidence, risk and review guide. Keep dated market opinions, stock picks and fixed allocations out of it; market conclusions come from the current request's data. Stock analysis (including follow-ups) and sector analysis additionally load `volume_price.md` for comparing price reactions and activity at key levels. Personal trading notes live under `personal/`; the specialized `monitor/a-share-ma55.md` is loaded separately for watch plans and calibration, not general stock analysis.
 
 ## SQLite Tables (`stock_cache.db`)
 

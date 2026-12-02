@@ -1,6 +1,8 @@
 """验证实际送入分析提示词的纪律、市场证据及交易可行性约束。"""
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from contextlib import ExitStack
+import sqlite3
 import unittest
 from unittest.mock import patch
 
@@ -8,8 +10,10 @@ import pandas as pd
 from fastapi.testclient import TestClient
 
 from app import app
+from core.db import get_index_market_data
 from core.strategy import build_ai_prompt, build_ai_system_prompt, build_review_prompt, load_skills
-from routes import sector
+from routes import main, sector
+from services.indicators import analyze_rousu_lines
 
 
 class AiPromptTests(unittest.TestCase):
@@ -36,6 +40,51 @@ class AiPromptTests(unittest.TestCase):
                 self.assertIn("当日可卖数量：未提供", prompt)
                 self.assertIn("总持仓不等于可卖数量", prompt)
                 self.assertIn("行情日期：未提供", prompt)
+
+    def test_volume_evidence_reaches_sync_and_stream_without_mixing_today_into_history(self):
+        self.result.update(quote_date="2026-06-05", quote_time="11:05:00", quote_amount_yuan=135000000)
+        with TemporaryDirectory() as tmp, ExitStack() as stack:
+            db_path = Path(tmp) / "evidence.db"
+            with sqlite3.connect(db_path) as conn:
+                conn.execute("CREATE TABLE daily_records (code, date, open, high, low, close, avg_price, amount, vol)")
+                conn.executemany("INSERT INTO daily_records VALUES ('600000', ?, 10, 13, 9, 12, 11, ?, ?)", [
+                    ("2026-06-03", 0, None), ("2026-06-04", 145000, 1000000),
+                    ("2026-06-05", 999990, 999999), ("2026-06-06", 999990, 999999),
+                ])
+                conn.execute("INSERT INTO daily_records VALUES ('000001.SH', '2026-06-04', NULL, 13, 9, 12, 11, 1, 2)")
+            stack.enter_context(patch("core.db.DB_PATH", str(db_path)))
+            # 缺开盘价时不能借用收盘价造出零实体的指数K线。
+            self.assertIsNone(get_index_market_data()["000001.SH"]["records"][0]["open"])
+            for name, value in (
+                ("calculate_8848", self.result), ("analyze_rousu_lines_intraday", []),
+                ("get_index_market_data", {}), ("calculate_8848_history", []),
+                ("get_index_trend_chart_data", None), ("save_temp_result", None), ("_save_ai_conversation", None),
+            ):
+                stack.enter_context(patch.object(main, name, return_value=value))
+            sync = stack.enter_context(patch.object(main, "call_ai_model_with_tools", return_value="测试"))
+            stream = stack.enter_context(patch.object(main, "call_ai_model_streaming", return_value=[("done", "测试")]))
+            client = TestClient(app)  # 不启动真实抓行情的 lifespan 线程
+            stack.callback(client.close)
+            response = client.post("/ai_analyze", data={"stock_code": "600000"}, follow_redirects=False)
+            self.assertEqual(response.status_code, 303)
+            self.assertIn("event: done", client.get("/ai_stream", params={"stock_code": "600000"}).text)
+        prompt = sync.call_args.args[1]
+        self.assertEqual(prompt, stream.call_args.args[1][0]["content"])
+        self.assertIn("累计成交额：1.35亿元", prompt)
+        lines = [line for line in prompt.splitlines() if line.startswith("  2026-06-")]
+        self.assertEqual(len(lines), 2)
+        self.assertIn("2026-06-04", lines[0])
+        self.assertIn("成交额1.45亿元 成交量1000000股/份", lines[0])
+        self.assertIn("成交额未提供 成交量未提供", lines[1])
+
+    def test_ohlc_shape_does_not_assert_unobserved_path_or_intent(self):
+        candle = {"window_start": "10:30", "open": 10.3, "close": 10.5, "high": 11, "low": 10}
+        [pattern] = analyze_rousu_lines([candle] + [{"close": 12}] * 5, n=1, label="30分钟K")
+        prompt = build_ai_prompt(self.result, [], rousu_data={"stock_intraday": [pattern]})
+        self.assertIn("10:30 [30分钟K]", prompt)
+        self.assertIn("实体 20.0%，上影 50.0%，下影 30.0%", prompt)
+        self.assertNotIn(pattern["shadow_order"], prompt)
+        self.assertNotIn(pattern["interpretation"], prompt)
 
     def test_missing_quantity_is_unknown_not_zero_or_inferred(self):
         del self.result["quantity"]
@@ -91,6 +140,7 @@ class AnalysisSkillScopeTests(unittest.TestCase):
         root = Path(directory.name)
         files = {
             "analysis_discipline.md": "共同纪律测试标记",
+            "volume_price.md": "量价方法测试标记",
             "personal/trading_profile.md": "个人偏好测试标记",
             "00_current_state.md": "旧市场观点测试标记",
             "04_sector_rotation.md": "旧轮动顺序测试标记",
@@ -112,6 +162,8 @@ class AnalysisSkillScopeTests(unittest.TestCase):
                 self.assertNotIn(obsolete, prompt)
         self.assertNotIn("个人偏好测试标记", load_skills())
         self.assertIn("个人偏好测试标记", build_ai_system_prompt())
+        self.assertNotIn("量价方法测试标记", load_skills())
+        self.assertIn("量价方法测试标记", build_ai_system_prompt())
 
     def test_review_keeps_personal_context_but_not_historical_doctrine(self):
         trade = {"name": "样本股", "code": "000001", "trade_time": "2026-06-05 10:30",
@@ -120,6 +172,7 @@ class AnalysisSkillScopeTests(unittest.TestCase):
         self.assertIn("个人偏好测试标记", system)
         self.assertIn("共同纪律测试标记", system)
         self.assertIn("样本理由", user)
+        self.assertNotIn("量价方法测试标记", system)
         self.assertNotIn("按阿狼体系标准", system + user)
 
     def test_sector_request_uses_current_evidence_not_personal_or_old_market_calls(self):
@@ -140,6 +193,7 @@ class AnalysisSkillScopeTests(unittest.TestCase):
         ai.assert_called_once()
         system, user = ai.call_args.args
         self.assertIn("共同纪律测试标记", system)
+        self.assertIn("量价方法测试标记", system)
         for evidence in ("样本行业", "+2.67%", "20260605", "20日N/A", "资金样本不可用", "查看强弱变化"):
             self.assertIn(evidence, user)
         self.assertNotIn("20日+0.00%", user)

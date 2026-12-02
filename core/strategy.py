@@ -5,6 +5,7 @@ core/strategy.py — 核心业务逻辑
 import sqlite3
 import statistics
 import time
+import math
 
 import tushare as ts
 
@@ -67,9 +68,11 @@ _AI_SYSTEM_PREFIX = (
 )
 
 
-def load_skills(*, include_personal: bool = False) -> str:
-    """只加载明确指定的通用纪律；个股和复盘另附个人画像，不扫描历史快照或专用策略。"""
+def load_skills(*, include_personal: bool = False, include_volume_price: bool = False) -> str:
+    """显式加载场景所需的规则，不扫描历史材料或专用盯盘策略。"""
     discipline = (SKILLS_DIR / "analysis_discipline.md").read_text(encoding="utf-8")
+    if include_volume_price:
+        discipline += "\n\n" + (SKILLS_DIR / "volume_price.md").read_text(encoding="utf-8")
     if include_personal:
         profile = SKILLS_DIR / "personal" / "trading_profile.md"
         if profile.is_file():
@@ -80,7 +83,7 @@ def load_skills(*, include_personal: bool = False) -> str:
 
 def build_ai_system_prompt() -> str:
     """个股与追问共享纪律，持仓和时段由本次用户提示提供。"""
-    return _AI_SYSTEM_PREFIX + load_skills(include_personal=True)
+    return _AI_SYSTEM_PREFIX + load_skills(include_personal=True, include_volume_price=True)
 
 
 _ANCHOR_HIST_LIMIT = VALUATION_HIST_LIMIT
@@ -574,6 +577,8 @@ def calculate_8848(code: str):
             "current_price": price,
             "quote_date": df.loc[0].get("date"),
             "quote_time": df.loc[0].get("time"),
+            "quote_amount_yuan": amount,
+            "open": open_,
             "avg_price": round(avg_price, 4),
             "upper_line": round(upper_line, 4),
             "lower_line": round(lower_line, 4),
@@ -775,20 +780,29 @@ def build_ai_prompt(result: dict, history: list, mode: str = "intraday", user_hi
     import json
     from services.market_context import load_market_context, MARKET_GUIDANCE
     market_context = load_market_context(DB_PATH)
+
+    def positive(value, unit="", divisor=1):
+        number = _safe_float(value)
+        if number is None or not math.isfinite(number) or number <= 0:
+            return "未提供"
+        return f"{number / divisor:.8g}{unit}"
+
     history_text = "\n".join(
-        f"  {r['date']}: 开{r.get('open', r['close'])} 收{r['close']} 高{r['high']} 低{r['low']} 均价{r['avg_price']}"
+        f"  {r['date']}: 开{positive(r.get('open'))} 收{positive(r.get('close'))}"
+        f" 高{positive(r.get('high'))} 低{positive(r.get('low'))} 均价{positive(r.get('avg_price'))}"
+        f" 成交额{positive(r.get('amount'), '亿元', 100000)} 成交量{positive(r.get('vol'), '股/份')}"
         for r in history
     )
     holding = result["cost_price"] > 0
 
     def _fmt_rousu(patterns: list) -> str:
         if not patterns:
-            return "  （近期无揉搓线形态）"
+            return "  （未返回匹配形态，可能是样本不足）"
         lines = []
         for p in patterns:
             lines.append(
-                f"  {p['date']} [{p['label']}] {p['trend']} {p['color']} {p['shadow_order']}"
-                f" → **{p['interpretation']}**"
+                f"  {p['date']} [{p['label']}] {p['trend']} {p['color']}，占全幅："
+                f"实体 {p['body_ratio']:.1%}，上影 {p['upper_shadow_ratio']:.1%}，下影 {p['lower_shadow_ratio']:.1%}"
             )
         return "\n".join(lines)
 
@@ -804,9 +818,10 @@ def build_ai_prompt(result: dict, history: list, mode: str = "intraday", user_hi
         rousu_block = f"""
 【揉搓线形态分析】
 说明：揉搓线 = 小实体（实体占比<40%）+ 双侧长影线（上下影各>20%）。
-影线顺序近似规则：日K 以开盘位置判断；30分钟K 以窗口内实际价格序列判断（更精确）。
+日K与30分钟K的形态筛选均只看聚合后的开高低收，不能据此判定高低点先后或资金意图。
+趋势标签仅比较本根收盘与此前数根收盘均值；要验证先冲后落或先踩后拉，须另查同一时段的分时记录。
 
-▌个股日K 揉搓线（近10日）：
+▌个股历史日K 揉搓线（报价日另列，最近10条历史样本）：
 {stock_daily_text}
 
 ▌个股今日30分钟K 揉搓线：
@@ -842,7 +857,7 @@ def build_ai_prompt(result: dict, history: list, mode: str = "intraday", user_hi
             records = data.get("records", [])
             if records:
                 lines = "\n".join(
-                    f"  {r['date']}: 收{r['close']} 高{r['high']} 低{r['low']} 成交额{r['amount_yi']}亿"
+                    f"  {r['date']}: 收{r['close']} 高{r['high']} 低{r['low']} 成交额{positive(r.get('amount_yi'), '亿元')}"
                     for r in records
                 )
                 index_sections.append(f"{name}（{ts_code}）：\n{lines}")
@@ -914,7 +929,8 @@ def build_ai_prompt(result: dict, history: list, mode: str = "intraday", user_hi
 股票代码：{result['code']}
 股票名称：{result['name']}
 行情日期：{result.get('quote_date') or '未提供'}  行情时间：{result.get('quote_time') or '未提供'}
-报价：{result['current_price']}（当日高:{result['high']} 低:{result['low']}）
+报价：{result['current_price']}（当日开:{positive(result.get('open'))} 高:{result['high']} 低:{result['low']}）
+截至报价时点的累计成交额：{positive(result.get('quote_amount_yuan'), '亿元', 100000000)}（盘中不与历史全日直接比较）
 VWAP均价：{result['avg_price']}
 静态8848上轨：{result['upper_line']}
 静态8848下轨：{result['lower_line']}
@@ -933,7 +949,9 @@ VWAP均价：{result['avg_price']}
 60日高点：{result.get('n60_high') or '暂无'}  60日低点：{result.get('n60_low') or '暂无'}
 静态规则信号参考：{result['signal']}
 
-【近期历史数据（最近60日，按日期倒序）】
+【个股历史缓存（不含报价日；报价日期缺失时不含今日，最多60条，日期倒序）】
+历史采集的日线价格为前复权，缓存也可能含查询时留下的报价快照；未经核对不能把快照当收盘价、或与现价跨复权基准比较。
+成交额和成交量是未复权的实际量额；缺失或零占位不作缩量证据。
 {history_text if history_text else "暂无历史数据"}
 {rousu_block}
 【盘中指数量价与预计全天成交额】

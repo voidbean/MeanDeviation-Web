@@ -24,7 +24,7 @@ from core.db import (
     get_portfolio, save_portfolio, get_available_cash, save_available_cash,
     save_query_history, get_query_history,
     save_temp_result, load_temp_result,
-    get_index_market_data, get_index_trend_chart_data,
+    get_stock_analysis_history, get_index_market_data, get_index_trend_chart_data,
     get_stock_tag, set_stock_tag, get_all_stock_tags, get_distinct_tags,
     get_all_holdings, get_prev_close,
     get_prev_closes,
@@ -780,20 +780,7 @@ action须与message一致；首次建仓和补仓必须是独立动作，不能�
             })
             return RedirectResponse(url=f"/?result_id={rid}", status_code=303)
 
-        history = []
-        try:
-            conn = sqlite3.connect(DB_PATH)
-            conn.row_factory = sqlite3.Row
-            rows = conn.execute(
-                "SELECT date, close, high, low, avg_price, COALESCE(open, close) AS open "
-                "FROM daily_records WHERE code = ? ORDER BY date DESC LIMIT 60",
-                (stock_code,),
-            ).fetchall()
-            conn.close()
-            history = [dict(r) for r in rows]
-        except Exception as e:
-            logger.warning("ai_analyze: failed to load history for %s: %s", stock_code, e)
-
+        history = get_stock_analysis_history(stock_code, result.get("quote_date"))
         system_prompt = build_ai_system_prompt()
         index_data = get_index_market_data(days=20)
 
@@ -852,19 +839,7 @@ action须与message一致；首次建仓和补仓必须是独立动作，不能�
                 return
 
             yield "event: progress\ndata: 加载历史数据…\n\n"
-            history = []
-            try:
-                conn = sqlite3.connect(DB_PATH)
-                conn.row_factory = sqlite3.Row
-                rows = conn.execute(
-                    "SELECT date, close, high, low, avg_price, COALESCE(open, close) AS open "
-                    "FROM daily_records WHERE code = ? ORDER BY date DESC LIMIT 60",
-                    (stock_code,),
-                ).fetchall()
-                conn.close()
-                history = [dict(r) for r in rows]
-            except Exception as e:
-                logger.warning("ai_stream: history load failed %s", e)
+            history = await loop.run_in_executor(None, get_stock_analysis_history, stock_code, result.get("quote_date"))
 
             yield "event: progress\ndata: 构建分析 Prompt…\n\n"
 
