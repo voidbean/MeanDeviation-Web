@@ -55,7 +55,7 @@ routes.review.register(app, templates)
 - **`core/strategy.py`**: `calculate_8848()`, `calculate_strategy()`, `calculate_8848_history()`, `to_ts_code()`, `load_skills()`, `build_ai_prompt()`, `get_stock_volume_chart_data()`.
 
 ### `services/` — business logic
-- **`services/tushare_tools.py`**: `TOOL_DEFINITIONS` list, all `_tool_*()` functions (13 tools), `execute_tool()`, provider-specific tool format builders (`_build_claude/openai/gemini_tools()`).
+- **`services/tushare_tools.py`**: `TOOL_DEFINITIONS` list, all `_tool_*()` functions, `execute_tool()`, provider-specific tool format builders (`_build_claude/openai/gemini_tools()`).
 - **`services/ai.py`**: `call_ai_model_with_tools()`, `call_ai_model_streaming()`, `call_ai_model()`, `_save_ai_conversation()`, `_load_ai_conversation()`.
 - **`services/indicators.py`**: 揉搓线分析 (`analyze_rousu_lines`, `analyze_rousu_lines_intraday`), intraday snapshot fetch/background loop, volatility stats, MACD, BOLL, 移动筹码 etc.
 - **`services/tools.py`**: re-exports everything from `tushare_tools.py` and `ai.py` for backwards-compatible imports.
@@ -80,7 +80,7 @@ Single Jinja2 template for the entire UI. Server-side rendered with Form POSTs. 
 Standalone script (not imported by `app.py`) — pulls daily OHLC from Tushare Pro and upserts into `daily_records`. Run manually or via cron.
 
 ### `skills/` directory
-Markdown files (`01_*.md` through `11_*.md`) — "阿狼投资体系" methodology. Loaded by `load_skills()` and injected as LLM system prompt.
+`analysis_discipline.md` is the shared evidence, risk and review guide. Keep dated market opinions, stock picks and fixed allocations out of it; market conclusions come from the current request's data. Personal trading notes live under `personal/`; the specialized `monitor/a-share-ma55.md` is loaded separately for watch plans and calibration, not general stock analysis.
 
 ## SQLite Tables (`stock_cache.db`)
 
@@ -114,21 +114,24 @@ Markdown files (`01_*.md` through `11_*.md`) — "阿狼投资体系" methodolog
 
 **Available tools** (defined in `TOOL_DEFINITIONS` in `services/tushare_tools.py`):
 
-| Tool | Tushare API | Returns |
+| Tool | Source | Returns |
 |---|---|---|
-| `get_intraday_lines` | `stk_mins` 1min | White/Yellow line (price + cumulative avg) |
-| `get_moneyflow` | `moneyflow` | Last 5 days super-large/large/net flows |
-| `get_top_list` | `top_list` | Dragon-Tiger entries in last 10 days |
+| `get_intraday_lines` | local snapshots | Stock price, cumulative average, sample volume ratio |
+| `get_index_intraday` | local snapshots | Index levels and sample volume ratios (avg is not an index level) |
+| `get_moneyflow` | `moneyflow` | Large-order amounts and net flow |
+| `get_top_list` | `top_list` | Recent Dragon-Tiger entries |
 | `get_daily_basic` | `daily_basic` | PE/PB/turnover/market cap |
-| `get_technical_indicators` | local DB | MACD, BOLL, 移动筹码, RSI, 阿狼移动 |
-| `get_margin_data` | `margin_detail` | Latest margin trading data |
-| `get_sector_flow` | `moneyflow_ind_dc` | Sector money flow |
-| `get_futures_positions` | `fut_holding` | Top futures positions |
-| `get_disclosure_calendar` | `disclosure_date` | Earnings disclosure date |
-| `get_share_reduction` | `share_float` | Shareholder reduction plans |
-| `get_etf_flow` | `fund_flow_ind` | ETF fund flow |
-| `get_chip_distribution` | local DB | Chip distribution (移动筹码) |
-| `get_technical_factors` | local DB | Combined technical factors |
+| `get_technical_indicators` | local daily records | Moving averages, BOLL, box ranges, recent closes |
+| `get_margin_data` | `margin` | Margin balances by day |
+| `get_sector_flow` | `index_daily` | Relative sector performance, not net inflows |
+| `get_futures_positions` | `fut_holding` | Aggregated IF position records |
+| `get_disclosure_calendar` | `disclosure_date` | Planned and actual reporting dates |
+| `get_share_reduction` | `stk_holdertrade` | Reported shareholder transactions, not plans |
+| `get_etf_flow` | `fund_daily` | ETF prices and traded amounts, not net inflows |
+| `get_chip_distribution` | `cyq_perf` | Chip cost distribution |
+| `get_technical_factors` | `stk_factor_pro` | Unadjusted technical factors |
+
+Describe what each tool measures; do not embed a market forecast, trader identity, or trade instruction in its description or returned notes.
 
 **To add a new tool**: add entry to `TOOL_DEFINITIONS`, implement `_tool_<name>()` in `tushare_tools.py`, add branch in `execute_tool()`. The three provider format builders pick it up automatically.
 

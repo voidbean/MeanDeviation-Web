@@ -16,17 +16,7 @@ MAX_TOOL_ROUNDS = 5
 TOOL_DEFINITIONS = [
     {
         "name": "get_intraday_lines",
-        "description": (
-            "获取个股今日分时数据，包含白线（当前价）、黄线（分时均价/资金成本重心）和每时段量能节奏（vol_ratio=相对均量倍数）。"
-            "黄白线解读规则（参考 Skill 05）：\n"
-            "  - 黄线持续高于白线：大资金净流入，多头主导，可加仓\n"
-            "  - 白线持续高于黄线：小盘/个股活跃但大资金偏弱，谨慎追高\n"
-            "  - 白线主动下穿黄线（化解放量智障）：散户未大量进场，行情可延续\n"
-            "  - 黄线快速下穿白线 + vol_ratio>1.5：顶部信号，停止加仓并逢高减仓\n"
-            "  - 缩量（vol_ratio<0.5）+ 白线在上 + 过开盘点：顶级诱多走势，卖点\n"
-            "  - 放量（vol_ratio>1.5）不过新高：上方压力大，主力出货\n"
-            "每30分钟一个采样点，仅交易时段（09:30-15:00）有数据。"
-        ),
+        "description": "读取个股今天已有的本地分时快照：采样时间、现价、累计成交均价、时段增量成交量及相对本日已采样时段的量比。无快照返回 error。",
         "parameters": {
             "ts_code": {"type": "string", "description": "股票代码，标准格式如 600519.SH 或 000001.SZ"},
         },
@@ -34,23 +24,13 @@ TOOL_DEFINITIONS = [
     },
     {
         "name": "get_index_intraday",
-        "description": (
-            "获取上证指数、深证成指、创业板指三大指数今日分时数据，"
-            "包含白线（当前价）、黄线（分时均价/资金成本重心）和各时段量能节奏（增量成交量及相对均量倍数）。"
-            "用于判断大盘盘中趋势：价格持续高于黄线为多头主导，低于黄线为空头主导；"
-            "放量上涨/缩量下跌为强势特征，放量下跌/缩量反弹需警惕。"
-            "配合 Skill 01 大盘阶段判断，辅助决策个股日内操作节奏。"
-            "每3分钟更新一次，仅交易时段有数据。"
-        ),
+        "description": "读取上证指数、深证成指和创业板指今天已有的本地快照：指数点位、增量成交量及量比。按指数分别返回数据或 error；avg 不是不加权指数。",
         "parameters": {},
         "required": [],
     },
     {
         "name": "get_moneyflow",
-        "description": (
-            "获取个股最近5个交易日的主力资金流向数据，包含主力净流入、超大单、大单、中单、小单的净流入金额和占比。"
-            "用于判断主力资金动向、散户情绪，配合量价分析（Skill 05）和市场参与者分析（Skill 08）。"
-        ),
+        "description": "返回个股最近至多5条日度资金流向记录：超大单和大单买卖量额、净流入量额。订单规模不是交易者身份。",
         "parameters": {
             "ts_code": {"type": "string", "description": "股票代码，标准格式如 600519.SH"},
         },
@@ -58,11 +38,7 @@ TOOL_DEFINITIONS = [
     },
     {
         "name": "get_top_list",
-        "description": (
-            "获取个股最近10个交易日内上榜龙虎榜的记录，包含上榜原因、买入/卖出金额、机构/游资席位信息。"
-            "用于判断市场参与者行为（Skill 08），识别是否有机构/游资介入。"
-            "若近期未上榜则返回空列表。"
-        ),
+        "description": "查询个股近期龙虎榜，按日期返回至多10条记录（上榜原因、净买入额等可用字段），未查到时 records 为空。不含席位明细。",
         "parameters": {
             "ts_code": {"type": "string", "description": "股票代码，标准格式如 600519.SH"},
         },
@@ -70,10 +46,7 @@ TOOL_DEFINITIONS = [
     },
     {
         "name": "get_daily_basic",
-        "description": (
-            "获取个股最新一日的基本面指标，包含市盈率(PE)、市净率(PB)、换手率、总市值、流通市值、量比等。"
-            "用于股票类型判断（Skill 11）和估值参考，辅助判断是大盘股/中小盘/题材股。"
-        ),
+        "description": "返回个股最新可用交易日的估值、换手率、量比及总/流通市值等字段，以 trade_date 为准。",
         "parameters": {
             "ts_code": {"type": "string", "description": "股票代码，标准格式如 600519.SH"},
         },
@@ -81,15 +54,7 @@ TOOL_DEFINITIONS = [
     },
     {
         "name": "get_technical_indicators",
-        "description": (
-            "基于个股近60日历史K线，计算并返回技术指标：BOLL布林带（上轨/中轨/下轨）、"
-            "5日/10日/20日均线（MA5/MA10/MA20）、箱体震荡检测（多窗口上下轨/置信度），"
-            "以及最近20日的收盘价序列。"
-            "用于判断当前价格所处位置（BOLL位置）、趋势方向（均线多头/空头排列）、"
-            "箱体震荡区间（箱顶/箱底/是否在箱体内），"
-            "支撑压力位（Skill 02仓位管理、Skill 03买卖信号、Skill 09长线持仓）。"
-            "数据来自本地 daily_records 表，无需 Tushare 调用。"
-        ),
+        "description": "读取本地日线的 MA5/10/20、BOLL、箱体检测和近20条收盘价。latest_date 表示数据日期，样本不足的指标可能为空。",
         "parameters": {
             "ts_code": {"type": "string", "description": "股票代码，标准格式如 600519.SH 或 000001.SZ"},
         },
@@ -97,44 +62,27 @@ TOOL_DEFINITIONS = [
     },
     {
         "name": "get_margin_data",
-        "description": (
-            "获取近10个交易日沪深两市融资融券余额及变化趋势。"
-            "融资余额持续增加说明散户情绪亢奋，是风险信号；"
-            "融资余额持续萎缩+低位企稳是磨底信号。"
-            "用于行情阶段判断（Skill 01）、风险管理（Skill 07）、散户情绪分析（Skill 08）。"
-        ),
+        "description": "将融资、融券及两融余额按交易日合计，返回最近至多10条记录和融资余额环比变化，不区分投资者类型。",
         "parameters": {},
         "required": [],
     },
     {
         "name": "get_sector_flow",
-        "description": (
-            "获取A股主要板块指数（科技/资源/消费/金融/医药等）近5日的涨跌幅和成交额，"
-            "辅助判断板块轮动方向和当前主线题材。"
-            "用于板块轮动分析（Skill 04）和市场参与者判断（Skill 08）。"
-        ),
+        "description": "查询预设行业指数的日线，返回有数据的板块中最新日涨幅前五、后五及至多5条收盘价的首尾涨跌幅排名；不是净资金流。",
         "parameters": {
-            "trade_date": {"type": "string", "description": "查询日期，格式 YYYYMMDD，默认取最近交易日"},
+            "trade_date": {"type": "string", "description": "查询截止日期 YYYYMMDD，默认今天；起点为今天往前10天"},
         },
         "required": [],
     },
     {
         "name": "get_futures_positions",
-        "description": (
-            "获取沪深300股指期货（IF）主力合约近5日的多空持仓量及变化趋势。"
-            "主力多单增加说明机构看多；空单增加是看空信号。"
-            "用于行情阶段判断（Skill 01）和量价分析（Skill 05）。"
-        ),
+        "description": "按交易日汇总 IF 股指期货返回的持仓记录，列出最近至多5日的多头、空头数量和两者差额；没有持仓目的或最终投资者身份。",
         "parameters": {},
         "required": [],
     },
     {
         "name": "get_disclosure_calendar",
-        "description": (
-            "查询个股最近或即将发布的财报披露日期（年报/半年报/季报）。"
-            "财报发布前后是高风险窗口，需要控制仓位。"
-            "用于仓位管理（Skill 02）和风险管理（Skill 07）。"
-        ),
+        "description": "查询个股财报披露记录，返回报告期、公告日、预计及实际披露日等可用字段（至多6条）。预计日期不等于已披露。",
         "parameters": {
             "ts_code": {"type": "string", "description": "股票代码，标准格式如 600519.SH"},
         },
@@ -142,11 +90,7 @@ TOOL_DEFINITIONS = [
     },
     {
         "name": "get_share_reduction",
-        "description": (
-            "查询个股近90天内大股东/高管的增持或减持记录。"
-            "大股东减持是明确的卖出信号；增持则是看多信号。"
-            "用于买卖信号判断（Skill 03）和风险管理（Skill 07）。"
-        ),
+        "description": "查询个股近90天股东增减持公告，返回可辨认方向的记录计数及最近至多10条明细，不等同于未来交易计划。",
         "parameters": {
             "ts_code": {"type": "string", "description": "股票代码，标准格式如 600519.SH"},
         },
@@ -154,23 +98,13 @@ TOOL_DEFINITIONS = [
     },
     {
         "name": "get_etf_flow",
-        "description": (
-            "获取主要宽基ETF（沪深300ETF、科创50ETF、创业板ETF等）近5日的资金净流入情况，"
-            "判断国家队（GJD）是否在通过ETF入市托底或加仓。"
-            "用于市场参与者分析（Skill 08）和行情阶段判断（Skill 01）。"
-        ),
+        "description": "查询预设 ETF 的最近日线，返回最新收盘价、日涨跌幅和最近至多5条的成交额合计；不提供申赎净额或交易者身份。",
         "parameters": {},
         "required": [],
     },
     {
         "name": "get_chip_distribution",
-        "description": (
-            "获取个股最近5日的筹码成本分布和胜率数据。"
-            "包含5/15/50/85/95分位成本价、加权平均成本(weight_avg)和胜率(winner_rate，当前价格以下的筹码占比%)。"
-            "胜率高（>80%）说明大多数持仓者盈利，上方套牢盘压力小；"
-            "胜率低（<30%）说明大量筹码被套，反弹时抛压重。"
-            "用于筹码结构分析、支撑压力位判断（Skill 02/03/05）。"
-        ),
+        "description": "查询个股近14天内可用的筹码成本分布，包括成本分位数、加权均价和获利筹码比例。该比例不是未来交易胜率。",
         "parameters": {
             "ts_code": {"type": "string", "description": "股票代码，标准格式如 600519.SH"},
         },
@@ -178,13 +112,7 @@ TOOL_DEFINITIONS = [
     },
     {
         "name": "get_technical_factors",
-        "description": (
-            "获取个股最近3个交易日的技术指标：MACD柱值(macd)、RSI6/RSI12、KDJ的K值/D值、"
-            "布林带上轨/中轨/下轨(boll_upper/mid/lower)。"
-            "用于判断动量强弱（MACD/RSI）、超买超卖（KDJ/RSI）、价格所处通道位置（BOLL），"
-            "辅助买卖点判断（Skill 03）和趋势确认（Skill 05）。"
-            "所有指标均为前复权数据。"
-        ),
+        "description": "返回个股最近至多3条不复权技术因子记录：MACD、RSI6/12、KDJ 的 K/D 和 BOLL 上中下轨。缺失值为 null。",
         "parameters": {
             "ts_code": {"type": "string", "description": "股票代码，标准格式如 600519.SH"},
         },
@@ -223,7 +151,7 @@ def _tool_get_intraday_lines(ts_code: str) -> dict:
     code = ts_code.split(".")[0]
     points = _get_intraday_points(code)
     if not points:
-        return {"error": "暂无分时数据，后台任务尚未抓取（交易时段每30分钟更新一次）"}
+        return {"error": "今日尚无该标的本地分时快照"}
 
     vols = [p["vol"] for p in points if p["vol"] > 0]
     avg_vol = sum(vols) / len(vols) if vols else 0
@@ -239,10 +167,12 @@ def _tool_get_intraday_lines(ts_code: str) -> dict:
         })
 
     latest = annotated[-1]
-    white_vs_yellow = (
-        "白线在上" if (latest["price"] and latest["avg"] and latest["price"] > latest["avg"])
-        else "黄线在上"
-    )
+    if latest["price"] is None or not latest["avg"]:
+        white_vs_yellow = "数据不足"
+    elif latest["price"] == latest["avg"]:
+        white_vs_yellow = "两线相等"
+    else:
+        white_vs_yellow = "白线在上" if latest["price"] > latest["avg"] else "黄线在上"
     return {
         "ts_code":        ts_code,
         "date":           _today_str(),
@@ -251,9 +181,8 @@ def _tool_get_intraday_lines(ts_code: str) -> dict:
         "white_vs_yellow": white_vs_yellow,
         "points":         annotated,
         "note": (
-            "price=白线（当前价），avg=黄线（分时均价/资金成本重心）；"
-            "vol_ratio=当前时段成交量/全天均量，>1.5为放量，<0.5为缩量；"
-            "每30分钟更新一次。"
+            "price=快照现价，avg=截至该快照的累计成交额/累计成交量；"
+            "vol_ratio=本时段增量成交量/今日已采样的正增量成交量均值，非历史同期量比。"
         ),
     }
 
@@ -288,25 +217,20 @@ def _tool_get_index_intraday() -> dict:
             })
 
         latest_a = annotated[-1]
-        white_vs_yellow = (
-            "白线在上" if (latest_a["price"] and latest_a["avg"] and latest_a["price"] > latest_a["avg"])
-            else "黄线在上"
-        )
         result[store_code] = {
             "name":            name,
             "date":            today,
             "latest_price":    latest_a["price"],
             "latest_avg":      latest_a["avg"],
-            "white_vs_yellow": white_vs_yellow,
+            "white_vs_yellow": "不适用（avg 与指数点位口径不同）",
             "points":          annotated,
         }
 
     return {
         "indexes": result,
         "note": (
-            "price=白线（当前价），avg=黄线（分时均价/资金成本重心）；"
-            "价格持续高于黄线为多头主导，低于黄线为空头主导；"
-            "vol_ratio>1.5为放量时段，<0.5为缩量时段；每3分钟更新一次。"
+            "price=指数点位；avg 由累计成交额/累计成交量得到，不是均价指数或市场宽度。"
+            "vol_ratio=本时段增量成交量/今日已采样的正增量成交量均值。"
         ),
     }
 
@@ -326,7 +250,7 @@ def _tool_get_moneyflow(ts_code: str, trade_date: str = "") -> dict:
     available = [f for f in fields if f in df.columns]
     records = df[available].sort_values("trade_date", ascending=False).head(5).to_dict("records")
     return {"ts_code": ts_code, "records": records,
-            "note": "elg=超大单，lg=大单，net_mf=主力净流入，amount单位万元"}
+            "note": "elg=超大单，lg=大单，net_mf=接口统计的净流入，vol单位手，amount单位万元"}
 
 
 def _tool_get_top_list(ts_code: str, trade_date: str = "") -> dict:
@@ -344,11 +268,11 @@ def _tool_get_top_list(ts_code: str, trade_date: str = "") -> dict:
     except Exception as e:
         return {"error": f"top_list 调用失败: {e}"}
     if df is None or df.empty:
-        return {"ts_code": ts_code, "records": [], "note": "近期未上榜龙虎榜"}
+        return {"ts_code": ts_code, "records": [], "note": "查询窗口内未返回上榜记录"}
     fields = ["trade_date", "reason", "buy_amount", "sell_amount", "net_amount", "turnover_rate"]
     available = [f for f in fields if f in df.columns]
     records = df[available].sort_values("trade_date", ascending=False).head(10).to_dict("records")
-    return {"ts_code": ts_code, "records": records, "note": "amount单位万元"}
+    return {"ts_code": ts_code, "records": records, "note": "金额为源接口原值，未换算；不含席位明细"}
 
 
 def _tool_get_daily_basic(ts_code: str, trade_date: str = "") -> dict:
@@ -386,21 +310,21 @@ def _tool_get_technical_indicators(ts_code: str) -> dict:
     ma_trend = "数据不足"
     if ma5 and ma10 and ma20:
         if ma5 > ma10 > ma20:
-            ma_trend = "多头排列（MA5>MA10>MA20，趋势向上）"
+            ma_trend = "MA5>MA10>MA20"
         elif ma5 < ma10 < ma20:
-            ma_trend = "空头排列（MA5<MA10<MA20，趋势向下）"
+            ma_trend = "MA5<MA10<MA20"
         else:
-            ma_trend = "均线纠缠（无明确趋势）"
+            ma_trend = "三条均线未严格同向排列"
     boll_position = boll_data["position"]
     if boll_upper and boll_lower and boll_mid and latest_close:
         if latest_close >= boll_upper:
-            boll_position = "价格在BOLL上轨附近或以上（超买区，注意压力）"
+            boll_position = "收盘价大于等于上轨"
         elif latest_close <= boll_lower:
-            boll_position = "价格在BOLL下轨附近或以下（超卖区，关注支撑）"
+            boll_position = "收盘价小于等于下轨"
         elif latest_close > boll_mid:
-            boll_position = "价格在BOLL中轨与上轨之间（强势区间）"
+            boll_position = "收盘价在中轨与上轨之间"
         else:
-            boll_position = "价格在BOLL中轨与下轨之间（弱势区间）"
+            boll_position = "收盘价在下轨以上、中轨或以下"
     return {
         "ts_code": ts_code,
         "latest_date": latest_date,
@@ -410,7 +334,7 @@ def _tool_get_technical_indicators(ts_code: str) -> dict:
         "boll": {"upper": boll_upper, "mid": boll_mid, "lower": boll_lower, "position": boll_position},
         "box": box_data,
         "recent_closes": boll_data["recent_closes"],
-        "note": "BOLL参数：20日，2倍标准差；均线：简单移动平均；MACD柱=2×(DIF−DEA)；"
+        "note": "BOLL参数：20日，2倍标准差；均线：简单移动平均；"
                 "箱体：摆动高/低点聚类中位数（±2%容差），孤立尖刺降权",
     }
 
@@ -452,15 +376,15 @@ def _tool_get_margin_data() -> dict:
         trend = "数据不足"
         if len(recent5) >= 3:
             if recent5[0] > recent5[1] > recent5[2]:
-                trend = "融资余额连续上升（散户情绪偏热，注意风险）"
+                trend = "最近三条有效记录的融资余额连续上升"
             elif recent5[0] < recent5[1] < recent5[2]:
-                trend = "融资余额连续下降（散户情绪收缩，关注磨底信号）"
+                trend = "最近三条有效记录的融资余额连续下降"
             else:
-                trend = "融资余额震荡（情绪中性）"
+                trend = "最近三条有效记录的融资余额未连续同向变化"
         return {
             "records": records,
             "trend": trend,
-            "note": "rzye=融资余额(元)，rqye=融券余额(元)，rzrqye=两融合计余额(元)，chg_pct=较前日环比变化%",
+            "note": "rzye=融资余额(元)，rqye=融券余额(元)，rzrqye=两融合计余额(元)，rzye_chg_pct=融资余额相对上一条记录变化(%)",
         }
     except Exception as e:
         return {"error": f"数据处理失败: {e}"}
@@ -511,7 +435,7 @@ def _tool_get_sector_flow(trade_date: str = "") -> dict:
             "top5_gainers_today": top5_up,
             "top5_losers_today": top5_down,
             "sector_5d_ranking": sector_5d,
-            "note": "pct_chg=当日涨跌幅(%)，chg_5d_pct=近5日累计涨跌幅(%)，amount=成交额(千元)",
+            "note": "pct_chg=当日涨跌幅(%)，chg_5d_pct=最近至多5条日线的首尾收盘价涨跌幅(%)，amount=成交额(千元)",
         }
     except Exception as e:
         return {"error": f"板块数据处理失败: {e}"}
@@ -549,11 +473,11 @@ def _tool_get_futures_positions() -> dict:
             net_latest = records[0].get("net_long", 0)
             net_prev   = records[1].get("net_long", 0)
             if net_latest > net_prev:
-                trend = "净多头增加（机构偏多，看涨信号）"
+                trend = "样本多空差额较上条记录增加"
             elif net_latest < net_prev:
-                trend = "净多头减少（机构偏空，注意风险）"
+                trend = "样本多空差额较上条记录减少"
             else:
-                trend = "持仓变化不明显"
+                trend = "样本多空差额与上条记录相同"
         return {
             "symbol": "IF（沪深300股指期货）",
             "records": records,
@@ -581,17 +505,13 @@ def _tool_get_disclosure_calendar(ts_code: str) -> dict:
     available = [f for f in fields if f in df.columns]
     records = df[available].sort_values("end_date", ascending=False).to_dict("records")
     today_str = today.strftime("%Y%m%d")
-    upcoming = [r for r in records if r.get("pre_date", "") >= today_str or r.get("actual_date", "") >= today_str]
-    warning = None
-    if upcoming:
-        next_report = upcoming[0]
-        pre_date = next_report.get("pre_date") or next_report.get("actual_date", "")
-        if pre_date:
-            days_left = (datetime.strptime(pre_date, "%Y%m%d") - today).days
-            if days_left <= 14:
-                warning = f"距下次财报披露仅剩 {days_left} 天（{pre_date}），建议控制仓位"
-            else:
-                warning = f"下次财报披露预计 {pre_date}，距今 {days_left} 天"
+    # 预计日可能变更，已披露的记录不能再用来生成未来提醒。
+    upcoming_dates = [
+        r["pre_date"] for r in records
+        if isinstance(r.get("pre_date"), str) and r["pre_date"] >= today_str
+        and not (isinstance(r.get("actual_date"), str) and r["actual_date"])
+    ]
+    warning = f"最近一项预计披露日：{min(upcoming_dates)}" if upcoming_dates else None
     return {
         "ts_code": ts_code,
         "records": records[:6],
@@ -615,29 +535,30 @@ def _tool_get_share_reduction(ts_code: str) -> dict:
     except Exception as e:
         return {"error": f"stk_holdertrade 调用失败: {e}"}
     if df is None or df.empty:
-        return {"ts_code": ts_code, "records": [], "note": "近90天无大股东增减持记录"}
+        return {"ts_code": ts_code, "records": [], "note": "查询窗口内未返回增减持记录"}
     fields = ["ann_date", "holder_name", "holder_type", "in_de", "change_vol", "change_ratio",
               "after_share", "after_ratio", "avg_price", "total_share"]
     available = [f for f in fields if f in df.columns]
     records = df[available].sort_values("ann_date", ascending=False).head(10).to_dict("records")
-    in_de_col = "in_de" if "in_de" in df.columns else None
-    reduction_count = increase_count = 0
-    if in_de_col:
-        reduction_count = int((df[in_de_col] == "减持").sum())
-        increase_count  = int((df[in_de_col] == "增持").sum())
-    summary = f"近90天：增持{increase_count}次，减持{reduction_count}次"
-    if reduction_count > increase_count:
-        signal = "减持次数多于增持，注意大股东出货风险"
-    elif increase_count > reduction_count:
-        signal = "增持次数多于减持，大股东看多信号"
-    else:
-        signal = "增减持持平或无记录"
+    directions = df.get("in_de")
+    summary, signal = "无可识别的增减持方向", "数据不足"
+    if directions is not None:
+        increase_count = int(directions.isin(["IN", "增持"]).sum())
+        reduction_count = int(directions.isin(["DE", "减持"]).sum())
+        if increase_count or reduction_count:
+            summary = f"近90天可辨认方向的记录：增持{increase_count}条，减持{reduction_count}条"
+            if reduction_count > increase_count:
+                signal = "减持记录多于增持"
+            elif increase_count > reduction_count:
+                signal = "增持记录多于减持"
+            else:
+                signal = "增减持记录数相同"
     return {
         "ts_code": ts_code,
         "summary": summary,
         "signal": signal,
         "records": records,
-        "note": "in_de=增持/减持，change_vol=变动股数，change_ratio=变动比例，avg_price=均价",
+        "note": "in_de=方向（IN增持/DE减持），change_vol=变动股数，change_ratio=占流通股比例(%)，avg_price=均价",
     }
 
 
@@ -674,17 +595,10 @@ def _tool_get_etf_flow() -> dict:
         if not etf_results:
             return {"error": "未能获取ETF数据，可能需要更高 Tushare 权限"}
         etf_results.sort(key=lambda x: x.get("amount_5d_yi") or 0, reverse=True)
-        hs300_etf  = next((e for e in etf_results if e["ts_code"] == "510300.SH"), None)
-        gjd_signal = "无明显GJD信号"
-        if hs300_etf and hs300_etf.get("amount_5d_yi"):
-            if hs300_etf["amount_5d_yi"] > 50:
-                gjd_signal = f"沪深300ETF近5日成交额合计{hs300_etf['amount_5d_yi']}亿，资金关注度较高，可能有GJD介入"
-            else:
-                gjd_signal = f"沪深300ETF近5日成交额合计{hs300_etf['amount_5d_yi']}亿，未见异常放量"
         return {
             "etf_list": etf_results,
-            "gjd_signal": gjd_signal,
-            "note": "amount_5d_yi=近5日成交额合计(亿元)，pct_chg=最新日涨跌幅(%)；成交额放大可能反映GJD或机构资金流入",
+            "gjd_signal": "成交数据不提供交易者身份",
+            "note": "amount_5d_yi=最近至多5条日线成交额合计(亿元)，不是资金净流入；pct_chg=最新日涨跌幅(%)",
         }
     except Exception as e:
         return {"error": f"ETF数据处理失败: {e}"}
@@ -722,8 +636,8 @@ def _tool_get_chip_distribution(ts_code: str) -> dict:
         "latest_weight_avg":  latest["weight_avg"],
         "records": records,
         "note": (
-            "winner_rate=当前价格以下筹码占比(%)，越高说明套牢盘越少；"
-            "cost_50pct=中位成本价，是重要支撑/压力参考；"
+            "winner_rate=获利筹码比例(%)，不是预测上涨的概率；"
+            "cost_50pct=中位成本价；"
             "weight_avg=筹码加权均价"
         ),
     }
@@ -766,12 +680,7 @@ def _tool_get_technical_factors(ts_code: str) -> dict:
     return {
         "ts_code": ts_code,
         "records": records,
-        "note": (
-            "macd>0且增大为多头动能增强；rsi>70超买，<30超卖；"
-            "kdj_k上穿kdj_d为金叉买入信号；"
-            "价格在boll_upper附近为强势但需警惕回调，在boll_lower附近为超跌支撑。"
-            "所有指标均为前复权(bfq)数据。"
-        ),
+        "note": "取自 stk_factor_pro 的 bfq（不复权）字段；按交易日期倒序，缺失指标为 null。",
     }
 
 

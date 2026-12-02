@@ -34,7 +34,7 @@ AI复盘 → 发现问题模式
 - "提炼到个人画像"按钮已占位（disabled）
 
 ### 个人画像基础设施 ✅
-- `load_skills()` 扩展：支持读取 `skills/personal/*.md`，个人画像置于末尾（AI 更容易记住）
+- `load_skills()` 扩展：支持读取 `skills/personal/trading_profile.md`，个人画像置于末尾（AI 更容易记住）
 - `skills/personal/trading_profile.md`：个人画像初始模板（待积累）
 
 ---
@@ -125,7 +125,7 @@ AI 生成"建议修改内容"（diff 形式：新增哪些条目、修改哪些�
 
 ### 第五步：日常分析融入个人画像（已部分完成）
 
-`load_skills()` 已经扩展支持读取 `skills/personal/*.md`，个人画像会自动注入到日常 AI 分析的 system prompt 中。
+`load_skills()` 已经扩展支持读取 `skills/personal/trading_profile.md`，个人画像会自动注入到日常 AI 分析的 system prompt 中。
 
 待确认：`skills/personal/trading_profile.md` 内容充实后，验证日常 `/ai_analyze` 的输出是否有明显的个性化体现。
 
@@ -151,7 +151,7 @@ routes/
 templates/
   index.html                    # 主分析页面
 skills/
-  01_*.md ~ 11_*.md             # 阿狼体系（通用）
+  analysis_discipline.md        # 通用分析纪律（不存放当期行情观点）
   personal/
     trading_profile.md          # 个人交易画像（待积累）
 ```

@@ -205,8 +205,7 @@ class CalibrationTest(unittest.TestCase):
             captured["payload"] = __import__("json").loads(user_prompt)
             return '[{"code":"000001","decision":"tighten_risk","reason":"尾盘减仓风控","adjustments":[]}]'
 
-        with patch.object(calibration, "load_skills", return_value=""), \
-             patch.object(calibration, "call_ai_model", side_effect=fake_call):
+        with patch.object(calibration, "call_ai_model", side_effect=fake_call):
             self.assertEqual(calibration.run_ai_calibration("2026-08-19", "14:35"), 1)
 
         item = captured["payload"][0]
@@ -214,6 +213,8 @@ class CalibrationTest(unittest.TestCase):
         self.assertEqual(item["position"]["quantity"], 200)
         self.assertEqual(item["account"]["available_cash"], 2500)
         self.assertEqual(item["account"]["max_buy_lots_at_current_price"], 2)
+        rules_path = Path(__file__).resolve().parents[1] / "skills" / "analysis_discipline.md"
+        self.assertIn(rules_path.read_text(encoding="utf-8").strip(), captured["system"])
         self.assertIn("尾盘隔夜决策", captured["system"])
         self.assertIn("不得将建议表述为新的规则触发", captured["system"])
         self.assertIn("followup_reference_price", item["rules"][0])

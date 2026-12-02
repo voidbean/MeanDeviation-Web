@@ -794,8 +794,7 @@ action须与message一致；首次建仓和补仓必须是独立动作，不能�
         except Exception as e:
             logger.warning("ai_analyze: failed to load history for %s: %s", stock_code, e)
 
-        holding = result["cost_price"] > 0
-        system_prompt = build_ai_system_prompt(ai_mode, holding)
+        system_prompt = build_ai_system_prompt()
         index_data = get_index_market_data(days=20)
 
         stock_daily_rousu = analyze_rousu_lines(history, n=10, label="日K")
@@ -870,8 +869,7 @@ action须与message一致；首次建仓和补仓必须是独立动作，不能�
             yield "event: progress\ndata: 构建分析 Prompt…\n\n"
 
             def _build_prompts():
-                holding = result["cost_price"] > 0
-                system_prompt = build_ai_system_prompt(ai_mode, holding)
+                system_prompt = build_ai_system_prompt()
                 index_data = get_index_market_data(days=20)
                 stock_daily_rousu = analyze_rousu_lines(history, n=10, label="日K")
                 stock_intraday_rousu = analyze_rousu_lines_intraday(stock_code)
@@ -973,11 +971,7 @@ action须与message一致；首次建仓和补仓必须是独立动作，不能�
 
             conv_messages.append({"role": "user", "content": user_message})
 
-            def _load_sys():
-                portfolio = get_portfolio(stock_code) if stock_code else {}
-                holding = (portfolio.get("cost_price") or 0) > 0
-                return build_ai_system_prompt("intraday", holding)
-            system_prompt = await loop.run_in_executor(None, _load_sys)
+            system_prompt = await loop.run_in_executor(None, build_ai_system_prompt)
 
             full_text = ""
             try:

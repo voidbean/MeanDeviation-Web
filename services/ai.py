@@ -21,12 +21,7 @@ _MAX_TOKENS = 4096
 
 
 def _claude_system_blocks(system_prompt: str) -> list:
-    """将系统提示包装为带 prompt caching 的 content blocks。
-
-    skills 系统提示是每轮工具调用都逐字节重发的巨大前缀（约 15 万 token），
-    打上 cache_control 后：首轮写缓存按 1.25x 计费，后续轮命中按 0.1x，
-    5 分钟 TTL 内一次工具循环（写1+读N）净省 60%+。内容不变，零质量损失。
-    """
+    """将每轮工具调用复用的系统提示标记为可缓存；是否命中以服务端 usage 为准。"""
     return [{
         "type": "text",
         "text": system_prompt,

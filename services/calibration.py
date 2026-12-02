@@ -274,7 +274,7 @@ def run_ai_calibration(trade_date: str, slot: str) -> int:
     if not payload:
         return 0
 
-    skills = load_skills(subset=("05", "06", "07"))
+    skills = load_skills()
     focus = {
         "10:00": "判断上午主方向、突破质量与量价配合",
         "13:05": "根据上午完整走势决定午后继续、降级或失效",
@@ -282,7 +282,7 @@ def run_ai_calibration(trade_date: str, slot: str) -> int:
                   "不得临时创造新买点，不得追涨。available_cash是全账户共享现金，不可对多只股票重复分配；"
                   "不足一手（100股）时必须暂停买入/补仓机会。reason必须明确写出买入、补仓、持有、减仓或放弃机会"),
     }.get(slot, "根据当前走势决定继续、降级或失效")
-    system_prompt = f"""你是A股盘中计划校准器。以下是量价、分时和风控方法参考：\n{skills}\n{ma55_skill()}\n
+    system_prompt = f"""你是A股盘中计划校准器。根据本次数据校准既有计划。以下是通用分析纪律和独立的55观察说明：\n{skills}\n{ma55_skill()}\n
 只输出JSON数组，不要Markdown。每只股票输出code、decision、reason、adjustments。
 decision仅允许continue/pause_opportunity/invalidate/tighten_risk。市场状态短暂破坏应使用pause_opportunity；
 后续条件恢复应返回continue并说明恢复依据；只有时间窗口结束、结构根本破坏、明确止损/成交等不可逆情况才允许invalidate。

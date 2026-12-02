@@ -178,9 +178,9 @@ def _register_routes(app, templates):
             trade_date = t["trade_time"][:10]
             klines_map[t["id"]] = get_klines_brief(t["code"], trade_date, before_n=5)
 
-        from core.strategy import load_skills, skills_subset_for_review
+        from core.strategy import load_skills
         system_prompt, user_prompt = build_stage_review_prompt(
-            trades, klines_map, load_skills(subset=skills_subset_for_review()),
+            trades, klines_map, load_skills(include_personal=True),
         )
 
         logger.info("stage_analyze: start=%s end=%s count=%d", start_date, end_date, len(trades))
@@ -405,18 +405,17 @@ def get_klines_brief(code: str, center_date: str, before_n: int = 5) -> dict:
 
 def build_stage_review_prompt(trades: list, klines_map: dict, skills_text: str) -> tuple:
     system_prompt = (
-        "你是一位严格的交易复盘导师，使用阿狼交易体系标准进行阶段性复盘分析。\n"
-        "【重要规则】A 股实行 T+1 交易制度：当日买入的股票必须等到次日才能卖出；"
-        "只有昨日已有持仓的股票，今日才可以做T（高卖低买）。"
-        "在复盘分析和评价操作时必须以此规则为前提，评估买卖时序是否合规。\n\n"
+        "你是 A 股交易复盘助手。用交易记录和操作当时可得的证据分析执行质量；"
+        "盘中交易不能用当日收盘或后续走势反推操作时本应如何。"
+        "股票当日新买的部分最早下一交易日才可卖出，不能将总持仓视为当日可卖数量。\n\n"
         + skills_text
         + "\n\n## 阶段复盘分析框架\n\n"
         "你将收到一段时间内的多笔交易记录（可能涉及多只股票）。\n"
         "你的任务是：\n"
-        "1. **逐笔简评**：用一行表格对每笔操作给出简短评价（不超过30字）和评分（A/B/C/D）\n"
+        "1. **逐笔简评**：用一行表格对每笔操作给出简短评价（不超过30字）和执行质量评分（A/B/C/D；证据不足则不评分）\n"
         "2. **行为模式归纳**：从整体角度找出该交易者的行为规律，重点关注：\n"
         "   - 是否存在追涨停板行为\n"
-        "   - 止损执行率（有没有死扛）\n"
+        "   - 有原计划和可核实的触发记录时，检查是否执行止损\n"
         "   - 大盘弱势时是否仍频繁操作\n"
         "   - 情绪状态（冷静/冲动/纠结）与操作质量的相关性\n"
         "   - 买卖点选择的系统性偏差\n"

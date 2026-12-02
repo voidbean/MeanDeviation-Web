@@ -55,7 +55,7 @@
                 </div>
                 <div class="card-body">
                     <p class="text-muted small mb-3">
-                        自动拉取同花顺行业板块涨跌幅、北向资金、成分股基本面，结合阿狼体系给出板块推荐和个股建议。
+                        自动拉取同花顺行业板块涨跌幅、北向资金、成分股基本面，由 AI 对照数据日期和样本范围，分析哪些板块持续走强、哪些变化还需验证。
                     </p>
                     <form id="sector-form" action="/sector_analyze" method="post">
                         <div class="mb-3">
@@ -79,7 +79,7 @@
             {% if ai_analysis %}
             <div class="card shadow-sm mb-3 border-0">
                 <div class="card-header text-white" style="background-color: #5b4fcf;">
-                    🔄 阿狼视角 · 板块轮动分析
+                    🔄 AI · 板块轮动分析
                     <small class="float-end opacity-75">{{ ai_provider }}</small>
                 </div>
                 <div class="card-body">
@@ -112,7 +112,7 @@
                                 <tr>
                                     <th scope="col" class="small">板块</th>
                                     <th scope="col" class="small text-end">近5日</th>
-                                    <th scope="col" class="small text-end">今日</th>
+                                    <th scope="col" class="small text-end">最近一日</th>
                                 </tr>
                             </thead>
                             <tbody>
@@ -126,10 +126,10 @@
                                         {{ '%+.2f' % s.pct_change_5d }}%
                                     </td>
                                     <td class="small text-end
-                                        {% if s.pct_change_1d > 0 %}pct-up
-                                        {% elif s.pct_change_1d < 0 %}pct-down
+                                        {% if s.pct_change_1d is not none and s.pct_change_1d > 0 %}pct-up
+                                        {% elif s.pct_change_1d is not none and s.pct_change_1d < 0 %}pct-down
                                         {% else %}pct-flat{% endif %}">
-                                        {{ '%+.2f' % s.pct_change_1d }}%
+                                        {{ '%+.2f%%' % s.pct_change_1d if s.pct_change_1d is not none else '—' }}
                                     </td>
                                 </tr>
                             {% endfor %}
@@ -144,7 +144,7 @@
             {% if sector_data and sector_data.hsgt_flow %}
             <div class="card shadow-sm mb-3">
                 <div class="card-header bg-white">
-                    <span class="fw-semibold small">🌐 北向资金净流入（亿元）</span>
+                    <span class="fw-semibold small">🌐 北向资金净流入（百万元）</span>
                 </div>
                 <div class="card-body p-0">
                     <div class="table-responsive">
@@ -163,7 +163,7 @@
                                         {% if r.north_money > 0 %}pct-up
                                         {% elif r.north_money < 0 %}pct-down
                                         {% else %}pct-flat{% endif %}">
-                                        {{ '%+.1f' % r.north_money }}亿
+                                        {{ '%+.1f' % r.north_money }}
                                     </td>
                                 </tr>
                             {% endfor %}
@@ -227,7 +227,7 @@
                     <ul class="small text-muted mb-0 ps-3">
                         <li>点击「开始板块轮动分析」自动拉取数据并调用 AI</li>
                         <li>数据来源：同花顺行业指数、北向资金、个股基本面</li>
-                        <li>AI 会结合阿狼体系给出板块推荐和个股建议</li>
+                        <li>AI 会说明观察依据和失效条件；证据不足时可以不选股</li>
                         <li>部分接口需要 Tushare 积分权限，无权限时自动跳过</li>
                         <li>建议在交易日收盘后或盘中使用，数据更完整</li>
                     </ul>

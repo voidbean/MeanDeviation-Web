@@ -775,7 +775,7 @@
                                                     placeholder="补充说明（可选）：如「今天大盘缩量，半导体板块走弱」「我打算持仓到下周」等，AI 会结合你的描述分析">{{ user_hint if user_hint else '' }}</textarea>
                                             </div>
                                             <button id="ai-btn" type="button" class="btn btn-outline-secondary w-100" onclick="startAiStream()">
-                                                🤖 AI分析（阿狼视角）
+                                                🤖 开始 AI 分析
                                             </button>
                                         </div>
                                         <small class="text-muted d-block mt-1 text-center">
@@ -791,7 +791,7 @@
                     <!-- AI 分析结果（流式占位 + 服务端渲染兼容） -->
                     <div id="ai-stream-card" class="card shadow-sm mt-3 border-0" style="display:none;">
                         <div class="card-header text-white" style="background-color: #5b4fcf;">
-                            <span id="ai-stream-title">📈 阿狼视角 · 分析中…</span>
+                            <span id="ai-stream-title">📈 AI · 分析中…</span>
                             <small class="float-end opacity-75" id="ai-stream-provider">{{ ai_provider }}</small>
                         </div>
                         <div class="card-body">
@@ -814,9 +814,9 @@
                     <div class="card shadow-sm mt-3 border-0" id="ai-static-card">
                         <div class="card-header text-white" style="background-color: #5b4fcf;">
                             {% if ai_mode == 'next_day' %}
-                                🌙 阿狼视角 · 明日操作计划
+                                🌙 AI · 明日操作计划
                             {% else %}
-                                📈 阿狼视角 · 今日买卖点分析
+                                📈 AI · 今日买卖点分析
                             {% endif %}
                             <small class="float-end opacity-75">{{ ai_provider }}</small>
                         </div>
@@ -1934,7 +1934,7 @@ function startAiStream() {
     if (staticCard) staticCard.style.display = 'none';
     streamCard.style.display = '';
     document.getElementById('ai-stream-title').textContent =
-        aiMode === 'next_day' ? '🌙 阿狼视角 · 明日操作计划' : '📈 阿狼视角 · 今日买卖点分析';
+        aiMode === 'next_day' ? '🌙 AI · 明日操作计划' : '📈 AI · 今日买卖点分析';
     const resultEl = document.getElementById('ai-stream-result');
     resultEl.innerHTML = '';
     _aiStreamBuffer = '';
@@ -1948,7 +1948,7 @@ function startAiStream() {
 
     function _restoreBtn() {
         btn.disabled = false;
-        btn.innerHTML = '🤖 AI分析（阿狼视角）';
+        btn.innerHTML = '🤖 开始 AI 分析';
         progressEl.style.display = 'none';
     }
 

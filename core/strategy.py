@@ -2,11 +2,9 @@
 core/strategy.py — 核心业务逻辑
 包含：8848 策略计算、斐波那契信号、AI prompt 构建、技能库加载等。
 """
-import re
 import sqlite3
 import statistics
 import time
-from functools import lru_cache
 
 import tushare as ts
 
@@ -47,18 +45,8 @@ def to_ts_code(code: str) -> str:
     return ""
 
 
-_SKILLS_SKIP = frozenset({"README.md", "agent_prompt_template.md"})
-_SKILL_FILE_RE = re.compile(r"^\d{2}_")
-
-# 各场景 skill 子集（仅编号技能 01–11；personal/ 始终全量）
-_SKILLS_CORE = ("01", "03", "05", "07", "11")
-_SKILLS_INTRADAY = ("06", "08")
-_SKILLS_EOD = ("02", "04", "08")
-_SKILLS_HOLDING = ("02", "09")
-_SKILLS_REVIEW = ("01", "02", "03", "05", "06", "07", "10")
-
 _AI_SYSTEM_PREFIX = (
-    "你是基于阿狼投资体系的 A 股分析助手。\n"
+    "你是 A 股分析助手。用本次提供的行情、持仓与工具数据独立分析；模型知识用于解释，不代替当期事实。\n"
     "【重要规则】A 股实行 T+1 交易制度：当日买入的股票最早在下一交易日才能卖出（非下一自然日）；"
     "日内做T只能卖出此前持有且当日可卖的部分，当日新买入部分不得同日卖出。\n"
     "【交易数量硬约束】先确认股票所属市场、板块及适用的申报数量规则。"
@@ -72,75 +60,27 @@ _AI_SYSTEM_PREFIX = (
     "根据策略在持有或满足可卖条件后整手卖出之间选择，不得为了凑整擅自扩大交易规模。"
     "持仓股数未知时不得臆测；买入日期或当日可卖数量未知时不得把总持仓当作可卖数量，"
     "卖出建议须明确以核实券商可卖数量为前提。"
-    "这些硬约束优先于下文技能库和分析模板中的仓位比例示例。\n"
-    "【盘口资金读法】分析时请主动调用以下工具获取实时数据：\n"
-    "  - get_index_intraday：获取大盘白/黄线 + vol_ratio，比较指数现价与其分时成交均价；不是加权/不加权指数对比，不据此推断大小盘主导\n"
-    "  - get_intraday_lines：获取个股白/黄线 + vol_ratio，识别放量智障/缩量/顶级诱多等形态\n"
-    "  - get_moneyflow：获取近5日超大单/大单净流入，判断主力资金方向\n"
-    "盘中分析必须先调用 get_index_intraday 确认大盘黄白线状态，再做个股判断。\n\n"
-    "以下是阿狼投资体系的技能库，请在分析中主要参考它，但也可以结合你自己的知识库进行补充和对比分析，以提供更全面的见解：\n\n"
+    "交易可行性约束优先于条件预案。\n"
+    "【按需取证】盘中如需核对指数、个股量价或近期大单净流入，可分别调用 get_index_intraday、"
+    "get_intraday_lines 或 get_moneyflow。指数工具的 avg 来自成交额与成交量，不是指数点位均线，"
+    "不可与点位比较来判多空或大小盘强弱；大单净流入不能单独证明买方身份或意图。\n\n"
 )
 
 
-def skills_subset_for_analysis(mode: str = "intraday", holding: bool = False) -> tuple[str, ...]:
-    """按分析场景返回应加载的 skill 编号前缀。"""
-    prefixes = set(_SKILLS_CORE)
-    if mode == "eod":
-        prefixes.update(_SKILLS_EOD)
-    else:
-        prefixes.update(_SKILLS_INTRADAY)
-    if holding:
-        prefixes.update(_SKILLS_HOLDING)
-    return tuple(sorted(prefixes))
+def load_skills(*, include_personal: bool = False) -> str:
+    """只加载明确指定的通用纪律；个股和复盘另附个人画像，不扫描历史快照或专用策略。"""
+    discipline = (SKILLS_DIR / "analysis_discipline.md").read_text(encoding="utf-8")
+    if include_personal:
+        profile = SKILLS_DIR / "personal" / "trading_profile.md"
+        if profile.is_file():
+            discipline += ("\n\n## 个人交易画像（仅用于偏好和行为提醒，不是行情、持仓或买卖依据）\n\n"
+                           + profile.read_text(encoding="utf-8"))
+    return discipline
 
 
-def skills_subset_for_review() -> tuple[str, ...]:
-    return _SKILLS_REVIEW
-
-
-def build_ai_system_prompt(mode: str = "intraday", holding: bool = False) -> str:
-    """构建个股 AI 分析的 system prompt（含按需加载的 skill 子集）。"""
-    subset = skills_subset_for_analysis(mode, holding)
-    skills_text = load_skills(subset=subset)
-    return _AI_SYSTEM_PREFIX + skills_text
-
-
-def load_skills(subset: list | tuple | None = None) -> str:
-    """读取 skills/*.md 和 skills/personal/*.md，拼接为字符串。
-
-    subset: 文件名前缀列表，如 ["01", "04", "05", "08"]，None 表示加载全部编号技能。
-    自动跳过 README.md、agent_prompt_template.md；personal/ 始终全量加载。
-    """
-    key = tuple(sorted(subset)) if subset else None
-    return _load_skills_cached(key)
-
-
-@lru_cache(maxsize=32)
-def _load_skills_cached(subset: tuple[str, ...] | None) -> str:
-    if not SKILLS_DIR.exists():
-        return ""
-    parts = []
-    for f in sorted(SKILLS_DIR.glob("*.md")):
-        if f.name in _SKILLS_SKIP or not _SKILL_FILE_RE.match(f.name):
-            continue
-        if subset is not None and not any(f.name.startswith(p) for p in subset):
-            continue
-        parts.append(f"## {f.name}\n\n" + f.read_text(encoding="utf-8"))
-    personal_dir = SKILLS_DIR / "personal"
-    if personal_dir.exists():
-        personal_files = sorted(personal_dir.glob("*.md"))
-        if personal_files:
-            parts.append("## 个人交易画像（优先参考）")
-            for f in personal_files:
-                parts.append(f.read_text(encoding="utf-8"))
-    result = "\n\n---\n\n".join(parts)
-    logger.info(
-        "load_skills subset=%s skill_files=%d chars=%d",
-        subset or "all",
-        len(parts),
-        len(result),
-    )
-    return result
+def build_ai_system_prompt() -> str:
+    """个股与追问共享纪律，持仓和时段由本次用户提示提供。"""
+    return _AI_SYSTEM_PREFIX + load_skills(include_personal=True)
 
 
 _ANCHOR_HIST_LIMIT = VALUATION_HIST_LIMIT
@@ -632,6 +572,8 @@ def calculate_8848(code: str):
             "code": code,
             "name": name,
             "current_price": price,
+            "quote_date": df.loc[0].get("date"),
+            "quote_time": df.loc[0].get("time"),
             "avg_price": round(avg_price, 4),
             "upper_line": round(upper_line, 4),
             "lower_line": round(lower_line, 4),
@@ -785,23 +727,17 @@ def get_stock_volume_chart_data(history_results: list) -> dict | None:
 
 def build_review_prompt(trade: dict, stock_klines: list, index_klines: list) -> tuple:
     """构建单笔复盘的 system_prompt 和 user_prompt。"""
-    skills_text = load_skills(subset=skills_subset_for_review())
+    skills_text = load_skills(include_personal=True)
 
     system_prompt = (
-        "你是一位严格的交易复盘导师，使用阿狼交易体系标准进行复盘分析。\n"
-        "【重要规则】A 股实行 T+1 交易制度：当日买入的股票必须等到次日才能卖出；"
-        "只有昨日已有持仓的股票，今日才可以做T（高卖低买）。"
-        "在复盘分析和评价操作时必须以此规则为前提，评估买卖时序是否合规。\n\n"
+        "你是 A 股交易复盘助手。用交易记录和操作当时可得的行情评价决策过程；"
+        "盘中交易不能把当日收盘或之后的走势当作已知。\n"
+        "A 股股票当日买入的部分最早下一交易日才可卖出，不能将总持仓视为当日可卖数量。\n\n"
         + skills_text
-        + "\n\n## 复盘分析框架\n\n"
-        "对每笔操作，从以下维度评判：\n"
-        "1. **趋势判断**：操作时处于什么趋势阶段？均线系统是否支持该方向？\n"
-        "2. **时机选择**：买卖点是否符合阿狼体系信号标准？\n"
-        "3. **大盘环境**：操作当日大盘状态？是否逆势操作？\n"
-        f"4. **情绪影响**：情绪状态（{trade['emotion']}）是否影响了决策质量？\n"
-        "5. **综合评分**：A/B/C/D 四档（A=教科书级，B=合格，C=有明显失误，D=严重违规）\n"
-        "6. **改进建议**：如果重来，最关键的一个改变是什么？\n\n"
-        "输出格式：Markdown，结构清晰，语气直接不客套。"
+        + "\n\n请简述操作理由有哪些证据支持或反驳、是否遵守原计划和风险边界。"
+        "情绪和后续盈亏仅作对照，不反推操作动机。"
+        "对有记录可判断的执行质量给出 A/B/C/D 评分并解释，资料不足则标明无法评分。"
+        "最后给出一项下次能验证的改进。用 Markdown 输出。"
     )
 
     def fmt_klines(klines: list, center: str) -> str:
@@ -829,7 +765,7 @@ def build_review_prompt(trade: dict, stock_klines: list, index_klines: list) -> 
         f"{fmt_klines(stock_klines, trade_date)}\n\n"
         f"---\n\n## 上证指数同期走势\n\n"
         f"{fmt_klines(index_klines, trade_date)}\n\n"
-        "请按阿狼体系标准对这笔操作进行完整复盘分析。"
+        "请复盘这笔操作，分开评估决策过程与事后结果。"
     )
     return system_prompt, user_prompt
 
@@ -889,103 +825,15 @@ def build_ai_prompt(result: dict, history: list, mode: str = "intraday", user_hi
     )
 
     if mode == "intraday":
-        mode_context = "【分析时机】盘中分析，当前行情仍在进行中。"
-        op3_focus = (
-            "当前持仓，重点关注：今天是否需要减仓或止盈？当前价位是否已到卖点？还是应该继续持有等待？"
-            if holding else
-            "当前未持仓，重点关注：今天是否有买入机会？当前价位是否是合适的介入点？还是应该继续观望？"
-        )
-        op3_label = "今日操作建议"
-        extra_instruction = (
-            "请特别给出今日具体的操作价位建议（如：可在 XX 附近买入 / 涨到 XX 可减仓），"
-            "结合今日已有的高低点和当前价格判断当下时机，不要只给方向性建议。"
-        )
-        condition_order_instruction = ""
+        mode_context = "【分析时机】盘中分析，未收盘的观察不要当成收盘确认。"
+        plan_focus = ("结合可卖数量判断是否继续持有或需要保护仓位。" if holding else
+                      "判断是否已出现可验证的介入条件，还是继续观望。")
     else:
-        mode_context = "【分析时机】收盘后复盘，今日行情已结束，分析明日操作计划。"
-        op3_focus = (
-            "当前持仓，重点关注：明天是否需要操作？持仓逻辑是否仍然成立？止盈/止损位在哪里？"
-            if holding else
-            "当前未持仓，重点关注：明天是否有买入机会？需要关注哪些信号来确认入场时机？"
-        )
-        op3_label = "明日操作计划"
-        extra_instruction = (
-            "请给出明日具体的操作预案（如：若明日高开则 XX，若低开则 XX），"
-            "结合今日收盘价和历史数据给出明日的关键价位参考，帮助提前做好应对准备。"
-        )
-        if holding:
-            condition_order_instruction = """
-4b. **次日条件单建议**（持仓保护）：
-
-券商条件单支持两种动态触发方式，请优先使用：
-- **冲高回落型止盈**：价格先涨到目标高点，再回落一定幅度才触发卖出（适合止盈，不在高位踏空）
-- **下跌反弹型纠错**：价格先跌破止损价，再反弹一定幅度才触发买回（适合防深V洗盘）
-- 所有价位同时给出绝对价格和相对当前收盘价的百分比偏移，方便快速挂单
-
-请按明日三种开盘情形分别给出方案：
-
-**【方案一：高开 ≥1.5%】**（开盘即在压力区，警惕假突破后回落）
-- 止盈单：使用"冲高回落"型，先涨至___（收盘价×1.0X），再回落___点或___%触发
-- 止损单：因高开已接近目标位，止损线相应上移至___（约 +0.5×ATR），防止利润回吐
-- 建议：止盈优先，不急于止损；若开盘即超预期强势，可将止损移至今日收盘价附近保本
-
-**【方案二：平开（±1.5% 以内）】**（正常情形，用静态计算价位）
-- 止盈单（第一目标）：冲高回落型，涨至___（参考8848上轨/F382/近期压力位），回落___%触发；仅在持仓及可卖数量允许合法拆分时考虑减仓约50%，须给出合规股数，否则明确无法分批并改为单次退出或继续持有的预案
-- 止盈单（第二目标）：涨至___（参考更高压力位/历史高点），回落___%触发，清仓剩余
-- 止损单：跌破___（动态防守价，约 1.5×ATR 止损距离）时触发；若担心深V可用"下跌反弹"型：跌破止损价后反弹1%再卖
-- 时间规避选项：若开盘前30分钟（9:25-10:00）内出现大幅震荡，可推迟至10:00后再判断是否触发
-
-**【方案三：低开 ≥1.5%】**（低开跳空，持仓压力大，需区分洗盘与趋势破坏）
-- 止损单：将防守价下移约 0.5×ATR 至___，给低开留出喘息空间
-- 纠错单（防深V）：若触发止损后，价格反弹回___（止损价+1%~2%），触发反手买回
-- 止盈单：低开后若快速拉回，冲高回落型止盈触发价上调至___
-
-**价位汇总表**（方便快速对照挂单）：
-| 情形 | 止损触发价 | 第一止盈触发价 | 第二止盈触发价 |
-|------|------------|---------------|---------------|
-| 高开≥1.5% | ___ | ___ | ___ |
-| 平开 | ___ | ___ | ___ |
-| 低开≥1.5% | ___ | ___ | ___ |
-
-注意：止盈距离应至少为止损距离的2倍（风险收益比 ≥ 1:2）。若ATR数据缺失，止损距离建议用收盘价×1.5%代替。"""
-        else:
-            condition_order_instruction = """
-4b. **次日条件单建议**（观望入场）：
-
-券商条件单支持两种动态触发方式，请优先使用：
-- **冲高回落型**：价格先涨到确认突破价，再回落一定幅度才触发买入（避免追高）
-- **下跌反弹型**：价格先跌到支撑位，再反弹一定幅度才触发买入（量价确认，防止越跌越买）
-- 所有价位同时给出绝对价格和相对当前收盘价的百分比偏移
-
-请按明日三种开盘情形分别给出方案：
-
-**【方案一：高开 ≥1.5%】**（高开追高风险大，不建议开盘直接追）
-- 买入策略：改用"冲高回落确认型"——等待价格先涨至___，再回落___%（约0.5×ATR）时触发
-- 若高开幅度超过2%且量能不足，建议放弃当日入场，等下一个低吸机会
-- 建议仓位：___（高开追入降至三成仓，控制风险）
-
-**【方案二：平开（±1.5% 以内）】**（正常情形，首选方案）
-- 突破型买入：价格突破___（近期压力位/8848上轨），确认站稳后买入
-- 回踩型买入：价格回踩至___（关键支撑/F618/F786），触发买入；或用"下跌反弹型"——跌至___后反弹___%再触发
-- 建议仓位：___（如：半仓试探，确认后补仓至满仓）
-- 买入后止损：___（止损距离约 1.5×ATR，最大亏损___元/股）
-- 买入后止盈（第一目标）：___（至少为止损距离2倍）
-- 买入后止盈（第二目标）：___
-
-**【方案三：低开 ≥1.5%】**（低开跳空，需先观察，不要第一时间抄底）
-- 观察窗口：等待开盘后10~15分钟，看量能和方向是否稳定（避免急杀阶段入场）
-- 若低开后缩量止跌：使用"下跌反弹型"——跌至___后反弹___%触发买入
-- 若低开后继续放量下杀：放弃当日入场，等待新的支撑确认
-- 建议仓位：___（低开入场降至三成仓试探）
-
-**价位汇总表**（方便快速对照挂单）：
-| 情形 | 买入触发价 | 触发方式 | 止损价 | 第一止盈价 |
-|------|------------|---------|--------|-----------|
-| 高开≥1.5% | ___ | 冲高回落 | ___ | ___ |
-| 平开 | ___ | 突破/回踩 | ___ | ___ |
-| 低开≥1.5% | ___ | 下跌反弹 | ___ | ___ |
-
-注意：止盈距离应至少为止损距离的2倍（风险收益比 ≥ 1:2）。若ATR数据缺失，止损距离建议用收盘价×1.5%代替。"""
+        mode_context = "【分析时机】盘后复盘，为下一交易日做准备。"
+        plan_focus = ("检验持仓理由是否仍成立，说明继续持有与退出的条件。" if holding else
+                      "说明入场前需要看到的确认信号，以及何时放弃。")
+        plan_focus += ("若证据足够，可给出次日条件单的参考价、触发和失效条件；"
+                       "若分批则先核实可卖数量和申报单位，不允许拆分时不要硬凑。")
 
     if index_data:
         index_sections = []
@@ -1027,10 +875,7 @@ def build_ai_prompt(result: dict, history: list, mode: str = "intraday", user_hi
             f"日内波动特征（{_src_label}）：\n"
             f"  冲高后典型回落幅度（上影线均值）：{vol_stats['avg_upper_shadow_pct']}%\n"
             f"  低点后典型反弹幅度（下影线均值）：{vol_stats['avg_lower_shadow_pct']}%\n"
-            f"  日内平均总振幅：{vol_stats['avg_daily_range_pct']}%\n"
-            f"  → 条件单参考：冲高回落止盈回落幅度建议约 {vol_stats['avg_upper_shadow_pct']}%，"
-            f"下跌反弹买入/纠错单反弹幅度建议约 {vol_stats['avg_lower_shadow_pct']}%，"
-            f"止损安全距离建议至少 {round(vol_stats['avg_daily_range_pct'] * 0.4, 2)}%（振幅×40%）以避免误触发。"
+            f"  日内平均总振幅：{vol_stats['avg_daily_range_pct']}%（历史统计，不是条件单参数）"
         )
     else:
         vol_stats_line = "日内波动特征：暂无数据（COMMON_STOCKS 列表外的票需积累分时快照后可用）"
@@ -1068,7 +913,8 @@ def build_ai_prompt(result: dict, history: list, mode: str = "intraday", user_hi
 【当前股票信息】
 股票代码：{result['code']}
 股票名称：{result['name']}
-当日价格：{result['current_price']}（今日高:{result['high']} 低:{result['low']}）
+行情日期：{result.get('quote_date') or '未提供'}  行情时间：{result.get('quote_time') or '未提供'}
+报价：{result['current_price']}（当日高:{result['high']} 低:{result['low']}）
 VWAP均价：{result['avg_price']}
 静态8848上轨：{result['upper_line']}
 静态8848下轨：{result['lower_line']}
@@ -1082,9 +928,9 @@ VWAP均价：{result['avg_price']}
 阶段高点：{result['stage_high'] if result['stage_high'] > 0 else "未设置"}
 阶段低点：{result['stage_low'] if result['stage_low'] > 0 else "未设置"}
 {fib_text}
-20日高点：{result['n20_high']}  20日低点：{result['n20_low']}
-40日高点：{result.get('n40_high', 0)}  40日低点：{result.get('n40_low', 0)}
-60日高点：{result['n60_high']}  60日低点：{result['n60_low']}
+20日高点：{result.get('n20_high') or '暂无'}  20日低点：{result.get('n20_low') or '暂无'}
+40日高点：{result.get('n40_high') or '暂无'}  40日低点：{result.get('n40_low') or '暂无'}
+60日高点：{result.get('n60_high') or '暂无'}  60日低点：{result.get('n60_low') or '暂无'}
 静态规则信号参考：{result['signal']}
 
 【近期历史数据（最近60日，按日期倒序）】
@@ -1098,24 +944,10 @@ VWAP均价：{result['avg_price']}
 {index_text}
 
 【分析要求】
-请按以下结构输出，每个部分控制在3-5句话以内，简洁直接：
-
-0. **对静态信号的批判性评估**：结合量价关系、波动性等因素，判断静态8848上下轨和斐波那契信号的可靠性。
-
-1. **大盘阶段判断**（参考 Skill 01）：当前大盘处于哪个阶段（3-1/3-2/3-3/3-4/3-5）？对个股操作有何影响？
-
-2. **股票类型判断**（参考 Skill 11）：属于哪种类型（A/B/C/D/E类及子类）？
-
-3. **量价 + 盘口资金状态**（参考 Skill 05）：
-   - 结合 get_index_intraday 返回的大盘黄白线状态：当前黄线在上还是白线在上？是否出现放量智障/顶级诱多/化解信号？
-   - 结合 get_intraday_lines 返回的个股白/黄线和 vol_ratio：个股与大盘是否共振？资金方向是否一致？
-   - 结合 get_moneyflow：近5日超大单/大单净流入趋势如何？
-
-4. **{op3_label}**（参考 Skill 03 + 对应类型操作规则）：结合静态规则信号参考（{result['signal']}），{op3_focus}
-{extra_instruction}
-{condition_order_instruction}
-
-5. **风险提示**（参考 Skill 07）：结合历史 PE 分位与盈利校正估值，说明当前 PE 是否得到盈利增长支撑，并列出主要风险信号。
+先回答当下最值得关注的判断，再给出支撑判断的行情、指标或工具证据，以及反证或关键缺口。
+选用与问题有关的角度（如大盘、个股量价、估值与盈利），不必逐项分析；静态规则信号和形态解读只作待验证的假设。
+{plan_focus}
+说明什么变化会推翻判断。没有依据的触发价、仓位比例或股数不要填；证据不足时可以不操作。
 
 注意：分析基于当前有限数据，仅供参考，不构成投资建议。
 {"" if not user_hint else chr(10) + "【用户补充说明】" + chr(10) + user_hint.strip()}"""
