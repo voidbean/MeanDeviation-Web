@@ -69,7 +69,7 @@ Each module exports `register(app, templates)`. Do NOT import routes at module l
 **Critical**: `routes/main.py` manages `COMMON_STOCKS` as a module-level global and writes `.env` changes via `_ENV_PATH = os.path.join(os.path.dirname(__file__), "..", ".env")` — this resolves to the root `.env`, which is the same file `core/config.py` reads at startup. Never use `os.path.dirname(__file__)` alone as the `.env` path inside `routes/`.
 
 ### `templates/index.html`
-Single Jinja2 template for the entire UI. Server-side rendered with Form POSTs. Exceptions:
+Jinja2 entry template for the stock dashboard. The stock research notebook uses `templates/_stock_ai.html` (markup and global handlers) and `templates/_stock_ai.css` (included in the page head). Standard forms use server-side POSTs. Exceptions:
 - AI analysis uses `startAiStream()` → `EventSource` to `/ai_stream` (SSE, no page reload)
 - Follow-up chat uses `sendAiChat()` → `/ai_chat` (SSE)
 - Tag edits use `openTagModal()` / `saveTagModal()` → POST `/update_stock_tag`
