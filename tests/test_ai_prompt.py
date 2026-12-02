@@ -70,6 +70,10 @@ class AiPromptTests(unittest.TestCase):
             self.assertIn("event: done", client.get("/ai_stream", params={"stock_code": "600000"}).text)
         prompt = sync.call_args.args[1]
         self.assertEqual(prompt, stream.call_args.args[1][0]["content"])
+        system = sync.call_args.args[0]
+        self.assertEqual(system, stream.call_args.args[0])
+        for expected in ("# A 股 55 战法", "只作参考", "get_ma55_reference"):
+            self.assertIn(expected, system)
         self.assertIn("累计成交额：1.35亿元", prompt)
         lines = [line for line in prompt.splitlines() if line.startswith("  2026-06-")]
         self.assertEqual(len(lines), 2)
@@ -144,7 +148,8 @@ class AnalysisSkillScopeTests(unittest.TestCase):
             "personal/trading_profile.md": "个人偏好测试标记",
             "00_current_state.md": "旧市场观点测试标记",
             "04_sector_rotation.md": "旧轮动顺序测试标记",
-            "monitor/a-share-ma55.md": "专用观察测试标记",
+            "monitor/a-share-ma55.md": "55观察测试标记",
+            "patterns/double-limit-down.md": "双跌停测试标记",
             "README.md": "作者说明测试标记",
         }
         for name, content in files.items():
@@ -156,14 +161,28 @@ class AnalysisSkillScopeTests(unittest.TestCase):
         self.addCleanup(directory_patch.stop)
 
     def test_loader_ignores_stale_files_even_when_present_on_disk(self):
-        for prompt in (load_skills(), build_ai_system_prompt()):
+        shared, stock = load_skills(), build_ai_system_prompt()
+        for prompt in (shared, stock):
             self.assertIn("共同纪律测试标记", prompt)
-            for obsolete in ("旧市场观点测试标记", "旧轮动顺序测试标记", "专用观察测试标记", "作者说明测试标记"):
+            for obsolete in ("旧市场观点测试标记", "旧轮动顺序测试标记", "双跌停测试标记", "作者说明测试标记"):
                 self.assertNotIn(obsolete, prompt)
-        self.assertNotIn("个人偏好测试标记", load_skills())
-        self.assertIn("个人偏好测试标记", build_ai_system_prompt())
-        self.assertNotIn("量价方法测试标记", load_skills())
-        self.assertIn("量价方法测试标记", build_ai_system_prompt())
+        for specific in ("个人偏好测试标记", "量价方法测试标记", "55观察测试标记"):
+            self.assertNotIn(specific, shared)
+            self.assertEqual(stock.count(specific), 1)
+
+    def test_stock_followup_reuses_stock_skills_without_keyword_routing(self):
+        client = TestClient(app)
+        self.addCleanup(client.close)
+        with patch.object(main, "_load_ai_conversation", return_value=[{"role": "user", "content": "个股首问"}]), \
+                patch.object(main, "_save_ai_conversation"), \
+                patch.object(main, "call_ai_model_streaming", return_value=[("done", "测试")]) as ai:
+            response = client.post("/ai_chat", json={"stock_code": "600000", "session_id": "scope-test", "message": "继续"})
+        self.assertIn("event: done", response.text)
+        ai.assert_called_once()
+        system = ai.call_args.args[0]
+        self.assertEqual(system, build_ai_system_prompt())
+        self.assertEqual(system.count("55观察测试标记"), 1)
+        self.assertNotIn("双跌停测试标记", system)
 
     def test_review_keeps_personal_context_but_not_historical_doctrine(self):
         trade = {"name": "样本股", "code": "000001", "trade_time": "2026-06-05 10:30",
@@ -173,6 +192,8 @@ class AnalysisSkillScopeTests(unittest.TestCase):
         self.assertIn("共同纪律测试标记", system)
         self.assertIn("样本理由", user)
         self.assertNotIn("量价方法测试标记", system)
+        self.assertNotIn("55观察测试标记", system)
+        self.assertNotIn("双跌停测试标记", system)
         self.assertNotIn("按阿狼体系标准", system + user)
 
     def test_sector_request_uses_current_evidence_not_personal_or_old_market_calls(self):
@@ -197,7 +218,8 @@ class AnalysisSkillScopeTests(unittest.TestCase):
         for evidence in ("样本行业", "+2.67%", "20260605", "20日N/A", "资金样本不可用", "查看强弱变化"):
             self.assertIn(evidence, user)
         self.assertNotIn("20日+0.00%", user)
-        for stale in ("个人偏好测试标记", "旧轮动顺序测试标记", "黑名单核查", "先判一级，后判子级", "不会跨风偏"):
+        for stale in ("个人偏好测试标记", "55观察测试标记", "双跌停测试标记", "旧轮动顺序测试标记",
+                      "黑名单核查", "先判一级，后判子级", "不会跨风偏"):
             self.assertNotIn(stale, system + user)
 
 

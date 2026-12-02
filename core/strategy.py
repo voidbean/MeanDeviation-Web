@@ -27,6 +27,7 @@ from services.indicators import (
     get_volatility_stats,
     detect_box_consolidation,
 )
+from services.watch_ma55 import ma55_skill
 
 
 def to_ts_code(code: str) -> str:
@@ -82,8 +83,13 @@ def load_skills(*, include_personal: bool = False, include_volume_price: bool = 
 
 
 def build_ai_system_prompt() -> str:
-    """个股与追问共享纪律，持仓和时段由本次用户提示提供。"""
-    return _AI_SYSTEM_PREFIX + load_skills(include_personal=True, include_volume_price=True)
+    """个股与追问共享纪律和可选的 55 参考；不改变其他分析场景。"""
+    return (_AI_SYSTEM_PREFIX + load_skills(include_personal=True, include_volume_price=True)
+            + "\n\n【个股分析：55 战法只作参考】不要求每次点评或单列 55，不作为买卖触发器，"
+              "不取代本次量价判断和硬止损。需要核对本标的的形态时，可用 get_ma55_reference 读取已复核收线。"
+              "引用时标明标的、周期和收线时点；不把晚于所分析时点的证据、上一交易日收线或上轮回答当作当时的新信号。"
+              "没有相应证据时不编造均线或确认形态；非用户专问即可略过，继续原分析。\n\n"
+            + ma55_skill(SKILLS_DIR))
 
 
 _ANCHOR_HIST_LIMIT = VALUATION_HIST_LIMIT

@@ -16,8 +16,8 @@ from services.live55 import DELAY, RECHECK
 
 
 @lru_cache(maxsize=1)
-def ma55_skill():
-    return (SKILLS_DIR / "monitor" / "a-share-ma55.md").read_text(encoding="utf-8")
+def ma55_skill(skills_dir=SKILLS_DIR):
+    return (skills_dir / "monitor" / "a-share-ma55.md").read_text(encoding="utf-8")
 
 
 def read_closed_ma55(conn, code, day, as_of, *, allow_prior_close=False):

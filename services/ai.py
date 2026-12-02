@@ -273,10 +273,7 @@ def call_ai_model_with_tools(system_prompt: str, user_prompt: str) -> str:
                 fc = part.function_call
                 result_str = execute_tool(fc.name, dict(fc.args))
                 fn_responses.append(
-                    genai_types.Part.from_function_response(
-                        name=fc.name,
-                        response={"result": result_str},
-                    )
+                    genai.protos.Part(function_response={"name": fc.name, "response": {"result": result_str}})
                 )
             resp = chat.send_message(
                 fn_responses,
@@ -472,10 +469,7 @@ def call_ai_model_streaming(system_prompt: str, messages: list):
                 result_str = execute_tool(fc.name, dict(fc.args))
                 yield ("progress", f"{fc.name} 数据就绪，等待下一轮推理…")
                 fn_responses.append(
-                    genai_types.Part.from_function_response(
-                        name=fc.name,
-                        response={"result": result_str},
-                    )
+                    genai.protos.Part(function_response={"name": fc.name, "response": {"result": result_str}})
                 )
             yield ("progress", f"AI 第 {_round + 2} 轮推理中，请稍候…")
             resp = chat.send_message(

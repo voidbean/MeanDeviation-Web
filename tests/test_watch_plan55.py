@@ -13,7 +13,7 @@ from fastapi.testclient import TestClient
 from app import app
 from core import db
 from routes import main
-from services import monitor
+from services import monitor, tushare_tools
 from services.eastmoney55 import STAMP, ends
 from services.etf_kline import TZ
 from services.intraday55 import SOURCE_LABEL, VERSION
@@ -85,10 +85,10 @@ class WatchPlan55Test(unittest.TestCase):
         with sqlite3.connect(self.path) as conn:
             return conn.execute(query, args).fetchall()
 
-    def seed(self, last, version=VERSION):
+    def seed(self, last, version=VERSION, *, code=CODE + ".SH"):
         ctx = {"version": version, "day": last["as_of"][:10], "last": last, "probe": {"digest": "provisional"}}
         self.sql("UPDATE ma55_subscriptions SET context_json=?, watermark=? WHERE code=?",
-                 (json.dumps(ctx), last["as_of"], CODE + ".SH"))
+                 (json.dumps(ctx), last["as_of"], code))
 
     def alerts(self):
         return [self.sql("SELECT * FROM " + t) for t in
@@ -108,6 +108,41 @@ class WatchPlan55Test(unittest.TestCase):
     def read(self, day, time, prior=False):
         with sqlite3.connect(self.path) as conn:
             return read_closed_ma55(conn, CODE, day, time, allow_prior_close=prior)
+
+    def stock_reference(self, code, stamp):
+        with patch.object(tushare_tools, "DB_PATH", self.path), \
+             patch.object(tushare_tools, "local_now", return_value=clock(stamp)):
+            reply = json.loads(tushare_tools.execute_tool("get_ma55_reference", {"ts_code": code}))
+        self.assertEqual(reply["ts_code"], code)
+        self.assertEqual(dt.datetime.fromisoformat(reply["checked_at"]).replace(tzinfo=None),
+                         clock(stamp).replace(tzinfo=None))
+        return reply["ma55_closed"]
+
+    def test_stock_reference_exposes_closed_levels_not_monitor_events_or_probes(self):
+        code = "600519.SH"
+        db.set_watch_enabled("600519", True)
+        last = {**snapshot(), "signals": [{"levels": {"target": 777}}], "probe": "unverified"}
+        self.seed(last, code=code)
+        before = self.alerts()
+        ref = self.stock_reference(code, DAY + " 10:48")
+        for key in ("as_of", "verified_at", "hour_as_of", "ma55_60min", "ma55_15min", "states"):
+            self.assertEqual(ref[key], last[key])
+        self.assertEqual(ref["daily"]["as_of"], PREV)
+        self.assertEqual(ref["daily"]["ma55"], last["daily"]["ma55"])
+        for private in ("signals", "probe", "last_matched_today"):
+            self.assertNotIn(private, ref)
+        self.assertIsNone(self.stock_reference(code, DAY + " 11:03"))  # newer close now required
+        self.assertIsNone(self.stock_reference("000001.SZ", DAY + " 10:48"))  # do not auto-subscribe
+        self.assertEqual(self.alerts(), before)
+
+    def test_stock_reference_keeps_prior_close_dated_until_a_new_close_is_due(self):
+        self.seed(snapshot("15:00"))
+        before = self.alerts()
+        for stamp in (DAY + " 16:00", MON + " 09:30"):
+            with self.subTest(stamp=stamp):
+                self.assertEqual(self.stock_reference(CODE + ".SH", stamp)["as_of"], DAY + " 15:00:00")
+        self.assertIsNone(self.stock_reference(CODE + ".SH", MON + " 09:48"))
+        self.assertEqual(self.alerts(), before)
 
     def test_both_forms_store_separate_levels_conditions_and_server_reference(self):
         for target, basis, cutoff, slot, trade_date in (

@@ -80,7 +80,7 @@ Single Jinja2 template for the entire UI. Server-side rendered with Form POSTs. 
 Standalone script (not imported by `app.py`) — pulls daily OHLC from Tushare Pro and upserts into `daily_records`. Run manually or via cron.
 
 ### `skills/` directory
-`analysis_discipline.md` is the shared evidence, risk and review guide. Keep dated market opinions, stock picks and fixed allocations out of it; market conclusions come from the current request's data. Stock analysis (including follow-ups) and sector analysis additionally load `volume_price.md` for comparing price reactions and activity at key levels. Personal trading notes live under `personal/`; the specialized `monitor/a-share-ma55.md` is loaded separately for watch plans and calibration, not general stock analysis.
+`analysis_discipline.md` is the shared evidence, risk and review guide. Keep dated market opinions, stock picks and fixed allocations out of it; market conclusions come from the current request's data. Stock analysis (including follow-ups) and sector analysis additionally load `volume_price.md` for comparing price reactions and activity at key levels. Personal trading notes live under `personal/`; `monitor/a-share-ma55.md` is optional context for stock AI analysis and follow-ups, and is also used for watch plans and calibration. Stock analysis can read verified closed bars on demand; it never starts monitoring or emits MA55 alerts.
 
 ## SQLite Tables (`stock_cache.db`)
 
@@ -122,6 +122,7 @@ Standalone script (not imported by `app.py`) — pulls daily OHLC from Tushare P
 | `get_top_list` | `top_list` | Recent Dragon-Tiger entries |
 | `get_daily_basic` | `daily_basic` | PE/PB/turnover/market cap |
 | `get_technical_indicators` | local daily records | Moving averages, BOLL, box ranges, recent closes |
+| `get_ma55_reference` | local verified MA55 cache (read-only) | Dated daily background and closed 60/15-minute levels and states, if available |
 | `get_margin_data` | `margin` | Margin balances by day |
 | `get_sector_flow` | `index_daily` | Relative sector performance, not net inflows |
 | `get_futures_positions` | `fut_holding` | Aggregated IF position records |

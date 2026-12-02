@@ -2,8 +2,13 @@
 services/tushare_tools.py — Tushare 工具定义、执行层及 AI provider 格式构建器
 """
 import json
+import sqlite3
+from contextlib import closing
+from pathlib import Path
 
-from core.config import logger, pro
+from core.config import DB_PATH, logger, pro
+from services.etf_kline import local_now
+from services.watch_ma55 import read_closed_ma55
 from services.indicators import (
     _get_intraday_points,
     _today_str,
@@ -14,6 +19,14 @@ from services.indicators import (
 MAX_TOOL_ROUNDS = 5
 
 TOOL_DEFINITIONS = [
+    {
+        "name": "get_ma55_reference",
+        "description": "按需只读本地已复核的个股日线背景、60/15分钟 MA55 和形态状态，附各自收线时间。ma55_closed 为 null 表示无可用参考。不开启订阅、不拉行情，不是买卖信号。",
+        "parameters": {
+            "ts_code": {"type": "string", "description": "本次分析的证券代码，如 600519.SH"},
+        },
+        "required": ["ts_code"],
+    },
     {
         "name": "get_intraday_lines",
         "description": "读取个股今天已有的本地分时快照：采样时间、现价、累计成交均价、时段增量成交量及相对本日已采样时段的量比。无快照返回 error。",
@@ -146,6 +159,26 @@ KEY_ETF_CODES = {
 
 
 # ── 工具实现 ─────────────────────────────────────────────────────────────────
+
+def _tool_get_ma55_reference(ts_code: str) -> dict:
+    now = local_now()
+    result = {"ts_code": ts_code, "checked_at": now.isoformat(), "ma55_closed": None}
+    try:
+        uri = Path(DB_PATH).resolve().as_uri() + "?mode=ro"
+        with closing(sqlite3.connect(uri, uri=True)) as conn:
+            last = read_closed_ma55(conn, ts_code, now.date().isoformat(), now.strftime("%H:%M:%S"),
+                                    allow_prior_close=True)
+    except sqlite3.Error:
+        logger.warning("MA55 reference cache unavailable for %s", ts_code, exc_info=True)
+        return result
+    if last:
+        # Keep evidence and its clock, not historical alerts, executable levels or pending probes.
+        result["ma55_closed"] = {k: last[k] for k in (
+            "source", "as_of", "verified_at", "daily", "hour_as_of", "ma55_60min",
+            "ma55_15min", "states", "close", "vwap_reference", "recent_bars",
+        ) if k in last}
+    return result
+
 
 def _tool_get_intraday_lines(ts_code: str) -> dict:
     code = ts_code.split(".")[0]
@@ -689,7 +722,9 @@ def _tool_get_technical_factors(ts_code: str) -> dict:
 def execute_tool(tool_name: str, tool_args: dict) -> str:
     logger.info("execute_tool: name=%s args=%s", tool_name, tool_args)
     try:
-        if tool_name == "get_intraday_lines":
+        if tool_name == "get_ma55_reference":
+            result = _tool_get_ma55_reference(tool_args["ts_code"])
+        elif tool_name == "get_intraday_lines":
             result = _tool_get_intraday_lines(tool_args["ts_code"])
         elif tool_name == "get_index_intraday":
             result = _tool_get_index_intraday()
@@ -761,25 +796,25 @@ def _build_openai_tools() -> list:
 
 
 def _build_gemini_tools():
-    import google.generativeai as genai
+    from google.generativeai import protos
     declarations = []
     for t in TOOL_DEFINITIONS:
         props = {
-            param_name: genai.types.Schema(
-                type=genai.types.Type.STRING,
+            param_name: protos.Schema(
+                type=protos.Type.STRING,
                 description=param_info.get("description", ""),
             )
             for param_name, param_info in t["parameters"].items()
         }
         declarations.append(
-            genai.types.FunctionDeclaration(
+            protos.FunctionDeclaration(
                 name=t["name"],
                 description=t["description"],
-                parameters=genai.types.Schema(
-                    type=genai.types.Type.OBJECT,
+                parameters=protos.Schema(
+                    type=protos.Type.OBJECT,
                     properties=props,
                     required=t["required"],
                 ),
             )
         )
-    return genai.types.Tool(function_declarations=declarations)
+    return protos.Tool(function_declarations=declarations)
