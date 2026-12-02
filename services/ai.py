@@ -75,8 +75,10 @@ def _make_openai_client(timeout: float = 180.0):
     return OpenAI(**kwargs)
 
 
-def _is_sol_61(model: str) -> bool:
-    return re.fullmatch(r"gpt-6\.1-sol(?:-\d{4}-\d{2}-\d{2})?", model) is not None
+def _uses_responses_for_tools(model: str) -> bool:
+    """这些型号（含日期快照）用 Responses 做工具推理，纯 Chat 使用 max_completion_tokens。"""
+    base_model = re.sub(r"-\d{4}-\d{2}-\d{2}$", "", model)
+    return base_model in {"gpt-6.1-sol", "gpt-6.2", "gpt-6.2-astra", "gpt-6.2-sol"}
 
 
 def _openai_chat(client, **kwargs):
@@ -84,7 +86,7 @@ def _openai_chat(client, **kwargs):
 
     model, limit = _cfg.OPENAI_MODEL, _cfg.OPENAI_MAX_TOKENS
     create = client.chat.completions.create
-    if not _is_sol_61(model):
+    if not _uses_responses_for_tools(model):
         # 旧兼容服务可能只识别 max_tokens；仅在服务端明确拒绝该字段时重试。
         try:
             return create(model=model, max_tokens=limit, **kwargs)
@@ -94,8 +96,8 @@ def _openai_chat(client, **kwargs):
     return create(model=model, max_completion_tokens=limit, **kwargs)
 
 
-def _sol_tool_events(client, system_prompt, messages):
-    """Sol 的工具调用仅支持 Responses；在本次请求内传递工具与推理上下文。"""
+def _responses_tool_events(client, system_prompt, messages):
+    """通过 Responses API 调用工具，在各轮之间回传推理上下文和工具结果。"""
     history = list(messages)
     tools = [{"type": "function", **tool["function"], "strict": False}
              for tool in _build_openai_tools()]
@@ -212,9 +214,9 @@ def call_ai_model_with_tools(system_prompt: str, user_prompt: str) -> str:
 
     elif provider == "openai":
         client = _make_openai_client(timeout=180.0)
-        if _is_sol_61(_cfg.OPENAI_MODEL):
+        if _uses_responses_for_tools(_cfg.OPENAI_MODEL):
             messages = [{"role": "user", "content": user_prompt}]
-            return next(text for event, text in _sol_tool_events(client, system_prompt, messages)
+            return next(text for event, text in _responses_tool_events(client, system_prompt, messages)
                         if event == "done")
         openai_tools = _build_openai_tools()
         messages = [
@@ -360,8 +362,8 @@ def call_ai_model_streaming(system_prompt: str, messages: list):
 
     elif provider == "openai":
         client = _make_openai_client(timeout=180.0)
-        if _is_sol_61(_cfg.OPENAI_MODEL):
-            yield from _sol_tool_events(client, system_prompt, messages)
+        if _uses_responses_for_tools(_cfg.OPENAI_MODEL):
+            yield from _responses_tool_events(client, system_prompt, messages)
             return
         openai_tools = _build_openai_tools()
         oai_messages = [{"role": "system", "content": system_prompt}] + list(messages)

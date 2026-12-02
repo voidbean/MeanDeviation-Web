@@ -1,6 +1,7 @@
 """通过本地 HTTP 替身检查实际发出的 OpenAI 请求，不使用线上凭据。"""
 import json
 import unittest
+from itertools import product
 from unittest.mock import patch
 
 import httpx
@@ -15,6 +16,9 @@ CALL = {"type": "function_call", "id": "fc_1", "call_id": "call_1",
 REASONING = {"type": "reasoning", "id": "rs_1", "summary": [], "encrypted_content": "opaque"}
 TEXT = {"type": "message", "role": "assistant", "content": [
     {"type": "output_text", "text": "分析完成", "annotations": []}]}
+RESPONSES_TOOL_MODELS = (
+    "gpt-6.1-sol", "gpt-6.2", "gpt-6.2-astra", "gpt-6.2-sol", "gpt-6.2-astra-2026-12-01",
+)
 
 
 class OpenAIRequestTests(unittest.TestCase):
@@ -36,21 +40,26 @@ class OpenAIRequestTests(unittest.TestCase):
             p.start()
             self.addCleanup(p.stop)
 
-    def test_simple_sol_chat_uses_completion_limit(self):
-        self.replies.append((200, CHAT_REPLY))
-        self.assertEqual(ai.call_ai_model("规则", "分析"), "完成")
-        [(path, body)] = self.requests
-        self.assertEqual(path, "/v1/chat/completions")
-        self.assertEqual(body["max_completion_tokens"], 321)
-        self.assertNotIn("max_tokens", body)
-
-    def test_sol_tool_roundtrip_sync_and_streaming(self):
-        messages = [{"role": "assistant", "content": "上轮结论"}, {"role": "user", "content": "再分析"}]
-        for stream in (False, True):
-            with self.subTest(stream=stream), patch.object(ai, "execute_tool", return_value="行情数据") as tool:
+    def test_simple_chat_uses_completion_limit_for_responses_tool_models(self):
+        for model in RESPONSES_TOOL_MODELS:
+            with self.subTest(model=model), patch.object(ai._cfg, "OPENAI_MODEL", model):
                 self.requests.clear()
-                self.replies.extend((200, {"status": "completed", "output": output})
-                                    for output in ([REASONING, CALL], [TEXT]))
+                self.replies.append((200, CHAT_REPLY))
+                self.assertEqual(ai.call_ai_model("规则", "分析"), "完成")
+                [(path, body)] = self.requests
+                self.assertEqual(path, "/v1/chat/completions")
+                self.assertEqual(body["model"], model)
+                self.assertEqual(body["max_completion_tokens"], 321)
+                self.assertNotIn("max_tokens", body)
+
+    def test_responses_tool_roundtrip_sync_and_streaming(self):
+        messages = [{"role": "assistant", "content": "上轮结论"}, {"role": "user", "content": "再分析"}]
+        for model, stream in product(RESPONSES_TOOL_MODELS, (False, True)):
+            with (self.subTest(model=model, stream=stream), patch.object(ai._cfg, "OPENAI_MODEL", model),
+                  patch.object(ai, "execute_tool", return_value="行情数据") as tool):
+                self.requests.clear()
+                self.replies[:] = [(200, {"status": "completed", "output": output})
+                                   for output in ([REASONING, CALL], [TEXT])]
                 if stream:
                     events = list(ai.call_ai_model_streaming("规则", messages))
                     self.assertEqual(events[-1], ("done", "分析完成"))
@@ -63,8 +72,10 @@ class OpenAIRequestTests(unittest.TestCase):
                 if stream:
                     self.assertEqual(first["input"], messages)
                 for body in (first, second):
+                    self.assertEqual(body["model"], model)
                     self.assertEqual(body["max_output_tokens"], 321)
                     self.assertFalse(body["store"])
+                    self.assertIn("reasoning.encrypted_content", body["include"])
                     self.assertEqual(body["instructions"], "规则")
                     self.assertIn("get_moneyflow", [tool["name"] for tool in body["tools"]])
                 self.assertEqual(second["input"], first["input"] + [REASONING, CALL, {
@@ -78,14 +89,16 @@ class OpenAIRequestTests(unittest.TestCase):
         tool.assert_not_called()
 
     def test_legacy_tools_keep_chat_and_old_limit(self):
-        with patch.object(ai._cfg, "OPENAI_MODEL", "legacy"):
-            self.replies.append((200, CHAT_REPLY))
-            self.assertEqual(ai.call_ai_model_with_tools("规则", "分析"), "完成")
-        [(path, body)] = self.requests
-        self.assertEqual(path, "/v1/chat/completions")
-        self.assertEqual(body["max_tokens"], 321)
-        self.assertNotIn("max_completion_tokens", body)
-        self.assertIn("function", body["tools"][0])
+        for model in ("legacy", "gpt-6.2-astra-custom"):
+            with self.subTest(model=model), patch.object(ai._cfg, "OPENAI_MODEL", model):
+                self.requests.clear()
+                self.replies.append((200, CHAT_REPLY))
+                self.assertEqual(ai.call_ai_model_with_tools("规则", "分析"), "完成")
+                [(path, body)] = self.requests
+                self.assertEqual(path, "/v1/chat/completions")
+                self.assertEqual(body["max_tokens"], 321)
+                self.assertNotIn("max_completion_tokens", body)
+                self.assertIn("function", body["tools"][0])
 
     def test_gateway_alias_retries_only_for_rejected_limit(self):
         with patch.object(ai._cfg, "OPENAI_MODEL", "alias"):

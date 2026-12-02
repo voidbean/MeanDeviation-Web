@@ -135,8 +135,10 @@ uv run python scripts/watch_notify.py --test-notification
 | `AI_PROVIDER` | `claude` | `claude` / `openai` / `gemini` |
 | `CLAUDE_API_KEY` / `CLAUDE_MODEL` / `CLAUDE_BASE_URL` | — | Claude 配置 |
 | `OPENAI_API_KEY` / `OPENAI_MODEL` / `OPENAI_BASE_URL` | — | OpenAI / DeepSeek / Ollama 配置 |
-| `OPENAI_MAX_TOKENS` | `16384` | OpenAI 输出 token 上限；GPT-6.1 Sol 带工具分析需要网关支持 Responses API |
+| `OPENAI_MAX_TOKENS` | `16384` | OpenAI 输出 token 上限 |
 | `GEMINI_API_KEY` / `GEMINI_MODEL` | — | Gemini 配置 |
+
+使用 `gpt-6.1-sol`、`gpt-6.2`、`gpt-6.2-astra`、`gpt-6.2-sol` 或其日期快照时，带工具的分析与追问会走 `/v1/responses`，以保留推理能力；自建或中转网关需支持该接口。无工具请求仍走 `/v1/chat/completions`。
 
 ## 历史数据拉取
 

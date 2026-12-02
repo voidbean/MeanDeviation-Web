@@ -138,7 +138,7 @@ Describe what each tool measures; do not embed a market forecast, trader identit
 
 **Provider-specific formats**:
 - Codex: `input_schema`, loop exits on `stop_reason == "end_turn"`
-- OpenAI: `{"type": "function"}`, loop exits on `finish_reason == "stop"`
+- OpenAI: models matched by `_uses_responses_for_tools()` use Responses with flat function definitions and pass reasoning items and tool outputs to the next round. Other models use Chat Completions with nested function definitions.
 - Gemini: `FunctionDeclaration` + `start_chat()`, loop exits when no `function_call` parts
 
 ## Key Design Decisions
