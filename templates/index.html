@@ -2013,14 +2013,13 @@ function sendAiChat() {
     userBubble.innerHTML = '<span class="badge bg-secondary text-wrap text-start d-inline-block" style="max-width:80%;white-space:pre-wrap;">' + msg.replace(/</g,'&lt;') + '</span>';
     chatHistory.appendChild(userBubble);
 
-    const aiBubble = document.createElement('div');
-    aiBubble.className = 'mb-2';
-    aiBubble.innerHTML = '<div class="p-2 rounded" style="background:#f3f0ff;" id="ai-chat-streaming-bubble"></div>';
-    chatHistory.appendChild(aiBubble);
+    const bubbleEl = document.createElement('div');
+    bubbleEl.className = 'mb-2 p-2 rounded';
+    bubbleEl.style.background = '#f3f0ff';
+    chatHistory.appendChild(bubbleEl);
     chatHistory.scrollTop = chatHistory.scrollHeight;
 
     let chatBuffer = '';
-    const bubbleEl = document.getElementById('ai-chat-streaming-bubble');
 
     fetch('/ai_chat', {
         method: 'POST',
