@@ -50,7 +50,7 @@ def _candle(b, line):
             "target_ma55": line, "same_slot_mean_5d": b["volume_base"], "ratio": b["volume_ratio"]}
 
 
-def _event(code, basis, setup, q, line, upper, previous_bars, vwap):
+def _event(code, basis, setup, q, line, upper, previous_bars, vwap, source):
     b, p = setup["break"], setup["pull"]
     resistance = upper if upper > q["close"] else None
     label = "日MA55" if basis == "60min" else "60分钟MA55"
@@ -66,8 +66,9 @@ def _event(code, basis, setup, q, line, upper, previous_bars, vwap):
             + (f"上方参考 {label} {resistance:.3f}" if resistance else "暂无已核实的上方压力"))
     if basis == "15min":
         note += "；做T另核可卖旧仓"
-    return {"id": f"{VERSION}:{code}:{basis}:{b['time']}", "rule_version": VERSION,
-            "code": code, "source": "eastmoney", "adjustment": "qfq",
+    prefix = VERSION if source == "eastmoney" else f"{source}:{VERSION}"
+    return {"id": f"{prefix}:{code}:{basis}:{b['time']}", "rule_version": VERSION,
+            "code": code, "source": source, "adjustment": "qfq",
             "title": title, "detail": note, "basis": basis, "trigger": "15min", "time": q["time"],
             "close": q["close"], "evidence": {
                 "breakout": _candle(b, b["ma55"]), "pullback": _candle(p, setup["pull_line"]),
@@ -77,11 +78,13 @@ def _event(code, basis, setup, q, line, upper, previous_bars, vwap):
                        "resistance": resistance, "resistance_source": label if resistance else None}}
 
 
-def analyze(code, daily, hours, quarters):
+def analyze(code, daily, hours, quarters, *, session_report=False):
     """Input is a complete, calendar-checked native qfq window, all on today's basis.
 
     Replay candidates to find the *first* confirmation; return only the tip, never
-    historical events. A native hourly breakout is not four synthetic quarter bars.
+    historical events in live mode. The BaoStock after-close report explicitly
+    requests every confirmation on the target date, not just the 15:00 tip.
+    A native hourly breakout is not four synthetic quarter bars.
     """
     d, h, qs = indicators(daily, daily=True), indicators(hours), indicators(quarters)
     days, hours_at = [r["time"] for r in d], [r["time"] for r in h]
@@ -128,12 +131,13 @@ def analyze(code, daily, hours, quarters):
                 states[basis] = ("已收线确认" if t == tip else "等待新突破") if allowed else "大级别承压，仅观察"
                 if allowed and t[:10] == tip[:10]:
                     matched_today[basis] = t
-                if allowed and t == tip:
+                if allowed and (t == tip or (session_report and t[:10] == tip[:10])):
                     # A completed earlier hour (e.g. 10:30 for an 11:00 trigger) is
                     # a legitimate prior high. Exclude only the trigger interval itself.
                     prior = h[:j + int(hour["time"] < t)] if swing else qs[:i]
                     event = _event(code, basis, setup, q, line, day["ma55"] if swing else hour["ma55"],
-                                   prior, vwap)
+                                   prior, vwap if t == tip else vwap_at(qs, t),
+                                   "baostock" if session_report else "eastmoney")
                     event["evidence"].update(daily=day, hour_as_of=hour["time"], hour_ma55=hour["ma55"])
                     events.append(event)
                 setups[basis] = None
@@ -147,7 +151,7 @@ def analyze(code, daily, hours, quarters):
                 setup.update(pull=q, pull_i=i, pull_line=line)
                 states[basis] = "已缩量回踩，等15分钟收阳守线"
     j, k = bisect_right(hours_at, tip)-1, bisect_left(days, tip[:10])-1
-    summary = {"source": SOURCE_LABEL, "as_of": tip, "daily": _daily_background(d, k),
+    summary = {"source": "BaoStock·前复权" if session_report else SOURCE_LABEL, "as_of": tip, "daily": _daily_background(d, k),
                "hour_as_of": h[j]["time"], "ma55_60min": h[j]["ma55"], "ma55_15min": qs[-1]["ma55"],
                "close": qs[-1]["close"], "vwap_reference": vwap, "states": states,
                # Planning context only: actual closed candles, not a second signal evaluator.

@@ -1,6 +1,7 @@
 annotated-doc==0.0.4
 annotated-types==0.7.0
 anyio==4.12.1
+baostock==0.9.4
 beautifulsoup4==4.14.3
 bs4==0.0.2
 certifi==2026.2.25

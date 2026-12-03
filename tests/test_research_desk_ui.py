@@ -24,6 +24,7 @@ class ResearchDeskTemplatesTests(unittest.TestCase):
             ("sector", "板块轮动", "/sector", {}),
             ("review", "交易复盘", "/review", {"trades": [], "imported": None}),
             ("limit_down", "双跌停盘后日报", "/limit-down", {"entry": None, "dates": []}),
+            ("ma55_report", "55 战法盘后扫描", "/limit-down", {"entry": None, "dates": []}),
             ("profile_preview", "个人画像更新预览", "/review", {"new_profile": "新版"}),
             ("profile_confirm_result", "个人画像更新结果", "/review", {"success": False}),
         ]
@@ -34,7 +35,7 @@ class ResearchDeskTemplatesTests(unittest.TestCase):
                 self.assertEqual([a["href"] for a in doc.select("nav[aria-label=主导航] a")], links)
                 selected = doc.select("nav[aria-label=主导航] [aria-current]")
                 self.assertEqual([(a["href"], a["aria-current"]) for a in selected],
-                                 [(active, "location" if template.startswith("profile") else "page")])
+                                 [(active, "location" if template.startswith("profile") or template=="ma55_report" else "page")])
                 ids = [el["id"] for el in doc.select("[id]")]
                 self.assertEqual(len(set(ids)), len(ids))
 
@@ -98,6 +99,21 @@ class ResearchDeskInteractionTests(unittest.TestCase):
             form.click()
         self.assertEqual(sent.value.method, "POST")
         self.assertFalse(sent.value.post_data)
+
+    def test_ma55_report_mobile_distinguishes_partial_coverage_and_confirmation(self):
+        from playwright.sync_api import expect
+
+        s = dict(name="主板样本",code="600000.SH",close=10,ma_day=10,ma60=9.9,ma15=9.8,
+                 states={"60min":"等待新突破","15min":"等待新突破"}, reasons=["60分钟波段 11:00 确认"])
+        self.open("ma55_report", selected="2026-12-03", dates=["2026-12-03"], scope_label="沪深主板",
+                  entry=dict(day="2026-12-03",stamp="12-03 20:30",state="running",total=100,
+                             counts={"checked":1,"todo":99},scope={"创业板":200},issues=[],
+                             groups={"confirmed":[s],"pending_setup":[],"near":[]}))
+        expect(self.page.get_by_role("row",name="主板样本",exact=False)).to_contain_text("11:00 确认")
+        expect(self.page.get_by_role("link",name="双跌停日报")).to_have_attribute("href","/limit-down")
+        expect(self.page.get_by_text("尚未扫描",exact=True)).to_be_visible()
+        self.assertEqual(self.page.locator("form[method=post]").count(),0)
+        self.assertTrue(self.page.evaluate("document.documentElement.scrollWidth <= innerWidth"))
 
     def test_watchlist_filter_and_keyboard_sort_keep_stock_targets(self):
         from playwright.sync_api import expect

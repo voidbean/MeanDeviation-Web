@@ -15,7 +15,7 @@ from services.kline55 import DataError, safe_query
 PAGE = 4000
 EQUITY = re.compile(r"(?:6\d{5}\.SH|(?:00|30)\d{4}\.SZ|(?:[48]\d{5}|92\d{4})\.BJ)")
 FIELDS = {
-    "stock_basic": "ts_code,market,curr_type,list_date,delist_date",
+    "stock_basic": "ts_code,name,market,curr_type,list_date,delist_date",
     "daily": "ts_code,trade_date,low,close,vol",
     "stk_limit": "ts_code,trade_date,down_limit,up_limit",
     "suspend_d": "ts_code,trade_date,suspend_type,suspend_timing",

@@ -83,6 +83,9 @@ Jinja2 entry template for the stock dashboard. The stock research notebook uses 
 ### After-close double limit-down report
 `services/limit_down_schedule.py` runs in the 8848 lifespan, using the Shanghai timezone and verified exchange calendar (never the watch-plan weekday fallback). GET `/limit-down` only reads dated SQLite snapshots. The separate POST `/limit-down/run-today` reuses the scheduler’s verified calendar and SQLite lease; never trigger a scan on a page refresh or take the target date from the browser. Scheduled scans use raw daily quotes and the day’s limit prices, never QFQ records; missing data is not zero hits. Publishing a report is an observation, not a trade action.
 
+### After-close MA55 report
+`services/ma55_scan.py` runs in a separate POSIX child of the Web lifespan. It freezes the permitted Tushare roster, verified exchange calendar and raw closing anchors; BaoStock anonymously supplies all three qfq price series. Keep its single-session lock, quota, checkpoints and read-only `/ma55-report` archive separate from the Eastmoney live subscriptions and the double limit-down job. Main boards only by default; ChiNext/STAR are opt-ins, never include BJ. See `docs/ma55-after-close.md`.
+
 ### `fetch_history.py`
 Standalone script (not imported by `app.py`) — pulls daily OHLC from Tushare Pro and upserts into `daily_records`. Run manually or via cron.
 

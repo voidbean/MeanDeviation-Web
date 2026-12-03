@@ -4,6 +4,7 @@
 {% set page_title = '双跌停盘后日报' %}
 {% set page_intro = '按 A 股交易日归档。分开看连续收盘跌停和触板后回升，再核对量能与板块。' %}
 {% block content %}
+{% include '_after_close_nav.html' %}
 <section class="card mb-3">
     <div class="card-body desk-toolbar">
         <form action="/limit-down" method="get" class="desk-actions">

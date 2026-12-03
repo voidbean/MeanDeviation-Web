@@ -1,0 +1,48 @@
+{% extends '_desk_base.html' %}
+{% set nav_key = 'limit_down' %}{% set subpage = true %}{% set ma55_tab = true %}
+{% set folio = '05 / AFTER THE CLOSE' %}{% set page_title = '55 战法盘后扫描' %}
+{% set page_intro = '按板块权限扫描已收 K 线；放量突破、缩量回踩、15 分钟收阳守线，分阶段看。' %}
+{% block content %}
+{% include '_after_close_nav.html' %}
+<section class="card mb-3"><div class="card-body desk-toolbar">
+    <form action="/ma55-report" method="get" class="desk-actions">
+        <label for="scan-date">交易日</label>
+        <input type="date" name="day" id="scan-date" value="{{ selected }}" required class="form-control form-control-sm w-auto">
+        <button class="btn btn-sm btn-primary">查看</button>
+        {% if dates %}<a href="/ma55-report">最近一期</a>{% endif %}
+    </form>
+    <small>北京时间 · {% if cfg and cfg.enabled %}交易日 {{ cfg.at }} 起自动扫描{% else %}自动扫描已停用或配置无效{% endif %} · BaoStock 前复权</small>
+</div></section>
+{% if block %}<p class="alert alert-warning">{{ block }}</p>{% endif %}
+{% if error %}<p class="alert alert-warning">扫描存档暂不可读，不代表没有候选。</p>
+{% elif not entry %}<div class="card desk-empty"><strong>{{ selected ~ ' 没有已保存的扫描' if selected else '尚无扫描记录' }}</strong>
+范围：{{ scope_label }}。页面只读，打开或刷新不会启动任务。</div>
+{% else %}
+{% set labels = {'preparing':'准备中','running':'扫描中 / 可断点续跑','stalled':'进度暂未更新，断点已保存','paused':'已暂停，保留断点','waiting':'等待补查','partial':'扫描结束，仍有缺数','complete':'扫描完成'} %}
+<section class="card mb-3"><div class="card-header desk-toolbar"><h2>{{ entry.day }} · {{ labels.get(entry.state, entry.state) }}</h2>
+    <small>最近进度 {{ entry.stamp }}（北京时间） · <a href="/ma55-report?day={{ entry.day }}">刷新进度</a></small></div>
+<div class="card-body">
+    <p>本期范围：<strong>{{ scope_label }}</strong>{% if entry.scope is not none %}。范围外：{% for label,n in entry.scope.items() %}{{ label }} {{ n }} 只{{ '、' if not loop.last }}{% else %}无{% endfor %}{% endif %}</p>
+    {% if entry.total is not none %}<div class="desk-metrics">
+    {% for title,n in [('纳入股票池',entry.total),('已核对',entry.counts.get('checked',0)),('不适用',entry.counts.get('excluded',0)),('数据待核',entry.counts.get('missing',0)),('尚未扫描',entry.counts.get('todo',0))] %}
+    <div><small>{{ title }}</small><strong>{{ n }}</strong> 只</div>{% endfor %}</div>
+    {% else %}<p>尚未取得可核实的股票池。</p>{% endif %}
+    {% if entry.requests is defined %}<p class="small text-muted">该自然日本采集器的 BaoStock 请求：{{ entry.requests }} / {{ budget }} 次（北京时间，跨日另计）。</p>{% endif %}
+    {% if entry.note %}<p class="mb-1">{{ entry.note }}</p>{% endif %}
+    {% if entry.issues %}<details><summary>待核 / 不适用原因</summary><ul>{% for reason,n in entry.issues %}<li>{{ reason }}：{{ n }} 只</li>{% endfor %}</ul></details>{% endif %}
+</div></section>
+{% for key,title,description in [('confirmed','当日已确认','当天曾走完三步，以标注的确认时间为准；不代表到收盘仍是同一形态。'),('pending_setup','突破后待确认','已放量突破，收盘时仍在等缩量回踩或 15 分钟收阳。'),('near','临近小时 MA55','收盘在小时 MA55 下方 2% 以内（含触线），只作观察，不算突破。')] %}
+{% set rows=entry.groups[key] %}
+<section class="card mb-3"><div class="card-header desk-toolbar"><h2>{{ title }}</h2><small>已核对中 {{ rows|length }} 只</small></div>
+<div class="card-body"><p class="text-muted small">{{ description }}</p>
+{% if rows %}<div class="table-responsive"><table class="table table-sm align-middle"><thead><tr>
+<th>股票</th><th>收盘</th><th>日 MA55</th><th>60 分钟 MA55</th><th>15 分钟 MA55</th><th>盘后复核依据</th></tr></thead><tbody>
+{% for r in rows %}<tr><th scope="row">{{ r.name or '简称待核' }}<br><span class="desk-stock-code">{{ r.code }}</span></th>
+{% for v in [r.close,r.ma_day,r.ma60,r.ma15] %}<td>{{ '%.2f'|format(v) }}</td>{% endfor %}
+<td>{% for text in r.reasons %}<div>{{ text }}</div>{% endfor %}<small class="text-muted">收盘状态：小时 {{ r.states['60min'] }}；15 分钟 {{ r.states['15min'] }}</small></td>
+</tr>{% endfor %}</tbody></table></div>
+{% else %}<p class="desk-empty mb-0">{{ '本期已核范围内未发现。' if entry.state=='complete' else '已核对部分暂未发现，不代表所选范围无信号。' }}</p>{% endif %}
+</div></section>{% endfor %}
+<p class="text-muted small">表中均线截至所选日期 15:00，日内规则只用前一交易日背景。量比为各自前 5 个交易日同时段均量的倍数。未自动订阅、下单或发送盘中提醒。</p>
+{% endif %}
+{% endblock %}

@@ -1,3 +1,4 @@
+import multiprocessing
 import threading
 from contextlib import asynccontextmanager
 
@@ -28,11 +29,32 @@ async def lifespan(app: FastAPI):
     app.state.limit_down_scheduler = ReportScheduler()
     threading.Thread(target=report_loop, args=(report_stop, app.state.limit_down_scheduler),
                      daemon=True, name="limit-down-reports").start()
+    # BaoStock has process-global sockets; keep deadlines and its session outside FastAPI.
+    from core.ma55_reports import db_path as scan_db_path
+    from services.ma55_scan import Settings, scheduled
+    scan = None
+    try:
+        scan_cfg = Settings.from_env()
+        if scan_cfg.enabled:
+            ctx = multiprocessing.get_context("spawn")
+            scan_stop = ctx.Event()
+            scan = ctx.Process(target=scheduled, args=(scan_stop, scan_db_path(), scan_cfg),
+                               daemon=True, name="ma55-after-close")
+            scan.start()
+    except (ValueError, OSError, RuntimeError):
+        scan = None
+        logger.exception("55战法盘后任务未启动；不影响其他日报")
     try:
         yield
     finally:
         report_stop.set()
         live55_stop.set()
+        if scan is not None:
+            scan_stop.set()
+            scan.join(timeout=2)
+            if scan.is_alive():
+                scan.terminate()
+                scan.join(timeout=2)
 
 
 app = FastAPI(lifespan=lifespan)
@@ -43,9 +65,11 @@ import routes.sector
 import routes.review
 import routes.kline
 import routes.limit_down
+import routes.ma55_report
 
 routes.main.register(app, templates)
 routes.sector.register(app, templates)
 routes.review.register(app, templates)
 routes.kline.register(app, templates)
 routes.limit_down.register(app, templates)
+routes.ma55_report.register(app, templates)
