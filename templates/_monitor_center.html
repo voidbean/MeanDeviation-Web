@@ -84,7 +84,15 @@
             const b = document.createElement('button'); b.type = 'button'; b.className = 'btn btn-sm btn-outline-secondary';
             b.textContent = label; b.onclick = callback; buttons.append(b);
         }
-        const observationOnly = followup || item.event_type === 'ma55_signal';
+        const report = item.event_type === 'limit_down_report';
+        if (report) {
+            title.textContent = '双跌停盘后日报';
+            status.textContent = '全市场形态复盘 · 不关联交易计划';
+            const link = document.createElement('a');
+            link.textContent = '查看日报'; link.href = '/limit-down?day=' + encodeURIComponent(item.report_date || item.triggered_at.slice(0,10));
+            buttons.append(link);
+        }
+        const observationOnly = followup || item.event_type === 'ma55_signal' || report;
         const active = !observationOnly && ['pending','partial'].includes(item.execution_status);
         if (active && ['entry','add','reduce','exit'].includes(item.action) && !['near','recovered','calibration'].includes(item.event_type)) {
             button('记录成交', () => openFill(item));

@@ -47,6 +47,7 @@ Initializes FastAPI, runs `init_db()` on startup, starts the background intraday
 routes.main.register(app, templates)
 routes.sector.register(app, templates)
 routes.review.register(app, templates)
+routes.limit_down.register(app, templates)
 ```
 
 ### `core/` — shared config and persistence
@@ -78,6 +79,9 @@ Jinja2 entry template for the stock dashboard. The stock research notebook uses 
 - Tag edits use `openTagModal()` / `saveTagModal()` → POST `/update_stock_tag`
 
 **Important**: `startAiStream()`, `sendAiChat()`, `openTagModal()`, `saveTagModal()`, `filterByTag()`, `addStock()`, `removeStock()` must all be in **global JS scope** (outside `DOMContentLoaded`), as they are called from `onclick` attributes.
+
+### After-close double limit-down report
+`services/limit_down_schedule.py` runs in the 8848 lifespan, using the Shanghai timezone and verified exchange calendar (never the watch-plan weekday fallback). The `/limit-down` page only reads dated SQLite snapshots. Scheduled scans use raw daily quotes and the day’s limit prices, never QFQ records; missing data is not zero hits. Publishing a report is an observation, not a trade action.
 
 ### `fetch_history.py`
 Standalone script (not imported by `app.py`) — pulls daily OHLC from Tushare Pro and upserts into `daily_records`. Run manually or via cron.

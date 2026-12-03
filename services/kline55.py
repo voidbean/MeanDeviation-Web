@@ -59,11 +59,11 @@ def normalize(code, period):
     return raw, period
 
 
-def safe_query(api_name, params):
+def safe_query(api_name, params, *, fields=""):
     """HTTPS only. curl stdin keeps credentials out of argv, logs and URLs."""
     if not config.TS_TOKEN:
         raise DataError("missing_token")
-    body = {"api_name": api_name, "token": config.TS_TOKEN, "params": params, "fields": ""}
+    body = {"api_name": api_name, "token": config.TS_TOKEN, "params": params, "fields": fields}
     try:
         if shutil.which("curl"):
             response = subprocess.run(
@@ -94,7 +94,9 @@ def safe_query(api_name, params):
         raise DataError("api_error")
     try:
         data = payload["data"]
-        return pd.DataFrame(data["items"], columns=data["fields"])
+        frame = pd.DataFrame(data["items"], columns=data["fields"])
+        frame.attrs["has_more"] = bool(data.get("has_more"))
+        return frame
     except Exception:
         raise DataError("invalid_data") from None
 

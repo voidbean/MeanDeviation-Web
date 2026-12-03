@@ -17,12 +17,13 @@ def render(page, **context):
 
 class ResearchDeskTemplatesTests(unittest.TestCase):
     def test_navigation_preserves_entry_points_and_marks_current_section(self):
-        links = ["/", "/batch", "/sector", "/review"]
+        links = ["/", "/batch", "/sector", "/review", "/limit-down"]
         pages = [
             ("index", "个股分析", "/", {}),
             ("batch", "自选盯盘", "/batch", {"available_cash": 0, "batch_results": None}),
             ("sector", "板块轮动", "/sector", {}),
             ("review", "交易复盘", "/review", {"trades": [], "imported": None}),
+            ("limit_down", "双跌停盘后日报", "/limit-down", {"entry": None, "dates": []}),
             ("profile_preview", "个人画像更新预览", "/review", {"new_profile": "新版"}),
             ("profile_confirm_result", "个人画像更新结果", "/review", {"success": False}),
         ]
@@ -68,6 +69,24 @@ class ResearchDeskInteractionTests(unittest.TestCase):
         html = render(template, **context)
         self.page.route("http://desk.test/", lambda r: r.fulfill(content_type="text/html; charset=utf-8", body=html))
         self.page.goto("http://desk.test/")
+
+    def test_report_on_mobile_shows_evidence_and_links_without_widening_page(self):
+        from playwright.sync_api import expect
+
+        stock = dict(code="002548.SZ", name="样本", industry="农业", vol1=300, vol2=100, ratio=1/3,
+                     shrinking=True, median5=None, opens=None, low2=9, close2=9.3, close1=10,
+                     limit1=10, limit2=9)
+        report = dict(complete=True, total=8, checked=7, excluded=1, missing=0, previous="20261201",
+                      reasons={}, issues=[], new=[], continued=[], rebound=[stock], uncertain=[])
+        self.open("limit_down", dates=["2026-12-02"], selected="2026-12-02", entry=dict(
+            report=report, trade_date="2026-12-02", last_attempt="2026-12-02 17:05:04", last_slot="17:05"))
+        page = self.page
+        expect(page.get_by_role("heading", name="再次触板后回升")).to_be_visible()
+        expect(page.get_by_role("row", name="样本", exact=False)).to_contain_text("常态量待核")
+        expect(page.get_by_label("查看交易日")).to_have_value("2026-12-02")
+        self.assertTrue(page.evaluate("document.documentElement.scrollWidth <= innerWidth"))
+        page.locator("details > summary").click()
+        expect(page.get_by_role("link", name="2026-12-02")).to_have_attribute("href", "/limit-down?day=2026-12-02")
 
     def test_watchlist_filter_and_keyboard_sort_keep_stock_targets(self):
         from playwright.sync_api import expect

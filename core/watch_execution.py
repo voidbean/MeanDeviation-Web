@@ -70,6 +70,8 @@ def submit_feedback(db_path, event_id, body):
                 return {"ok": True, "execution_id": existing["id"], "duplicate": True,
                         "voided": existing["voided_at"] is not None}
         event_kind = conn.execute('SELECT event_type FROM watch_events WHERE id=?', (event_id,)).fetchone()
+        if event_kind and event_kind[0] == 'limit_down_report':
+            raise ValueError('盘后日报不关联交易动作')
         if event_kind and event_kind[0] == 'ma55_signal':
             raise ValueError('55线形态观察不关联交易计划，不能记录成交或修改交易动作')
         if event_kind and event_kind[0] == 'breakout_followup':
@@ -238,7 +240,7 @@ def read_event_details(conn, *, after_id=0, limit=50, oldest_first=False, event_
             GROUP BY rule_id
         ), buy_keys AS (
             SELECT DISTINCT ledger_code(code) AS security,COALESCE(NULLIF(trade_date,''),date('now','localtime')) AS day
-            FROM events WHERE event_type!='ma55_signal'
+            FROM events WHERE event_type NOT IN ('ma55_signal','limit_down_report')
         ), buys AS (
             SELECT ledger_code(t.code) AS security,substr(t.trade_time,1,10) AS day,SUM(t.volume) quantity
             FROM trade_log t WHERE t.direction='买入' AND substr(t.trade_time,1,10) IN (SELECT day FROM buy_keys)
@@ -255,9 +257,12 @@ def read_event_details(conn, *, after_id=0, limit=50, oldest_first=False, event_
     items = []
     for row in cur:
         item = dict(zip(keys, row))
-        item['observation_only'] = item['event_type'] in {'breakout_followup', 'ma55_signal'}
-        if item['event_type'] == 'ma55_signal':
-            item.update(strategy_source='ma55', execution_status='observe', action=None,
+        item['observation_only'] = item['event_type'] in {'breakout_followup', 'ma55_signal', 'limit_down_report'}
+        if item['event_type'] in {'ma55_signal', 'limit_down_report'}:
+            report = item['event_type'] == 'limit_down_report'
+            if report:
+                item['price'] = None  # 日报没有证券或成交价。
+            item.update(strategy_source='limit_down_report' if report else 'ma55', execution_status='observe', action=None,
                         holding=None, today_bought=None, sellable_without_tplus1=None)
         else:
             item['today_bought'] = max(0, item['today_bought'])

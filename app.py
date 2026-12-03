@@ -8,6 +8,7 @@ from core.config import logger
 from core.db import init_db
 from services.indicators import _intraday_bg_loop
 from services.calibration import calibration_bg_loop
+from services.limit_down_schedule import background_loop as report_loop
 
 
 @asynccontextmanager
@@ -23,9 +24,12 @@ async def lifespan(app: FastAPI):
     live55_stop = threading.Event()
     live55_thread = threading.Thread(target=background_loop, args=(live55_stop,), daemon=True, name="ma55-monitor")
     live55_thread.start()
+    report_stop = threading.Event()
+    threading.Thread(target=report_loop, args=(report_stop,), daemon=True, name="limit-down-reports").start()
     try:
         yield
     finally:
+        report_stop.set()
         live55_stop.set()
 
 
@@ -36,8 +40,10 @@ import routes.main
 import routes.sector
 import routes.review
 import routes.kline
+import routes.limit_down
 
 routes.main.register(app, templates)
 routes.sector.register(app, templates)
 routes.review.register(app, templates)
 routes.kline.register(app, templates)
+routes.limit_down.register(app, templates)

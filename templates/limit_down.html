@@ -1,0 +1,76 @@
+{% extends '_desk_base.html' %}
+{% set nav_key = 'limit_down' %}
+{% set folio = '05 / AFTER THE CLOSE' %}
+{% set page_title = '双跌停盘后日报' %}
+{% set page_intro = '按 A 股交易日归档。分开看连续收盘跌停和触板后回升，再核对量能与板块。' %}
+{% block content %}
+<section class="card mb-3">
+    <div class="card-body desk-toolbar">
+        <form action="/limit-down" method="get" class="desk-actions">
+            <label for="report-date" class="fw-semibold">查看交易日</label>
+            <input type="date" class="form-control form-control-sm w-auto" id="report-date" name="day" value="{{ selected }}" required>
+            <button class="btn btn-sm btn-primary" type="submit">查看日报</button>
+            {% if dates %}<a class="btn btn-sm btn-outline-secondary" href="/limit-down">最近一期</a>{% endif %}
+        </form>
+        <small class="text-muted">北京时间 · 16:00 首扫，缺数时 16:15 / 16:30 补查，17:05 对账</small>
+    </div>
+    {% if dates %}<details class="px-3 pb-3"><summary>已归档的交易日</summary>
+    <div class="desk-actions mt-2">{% for date in dates %}<a href="/limit-down?day={{ date }}">{{ date }}</a>{% endfor %}</div>
+    </details>{% endif %}
+</section>
+{% if archive_unavailable %}
+<div class="card desk-empty"><strong>日报存档暂时无法读取</strong>请稍后重试，不代表没有候选股票。</div>
+{% elif not entry %}
+<div class="card desk-empty"><strong>{{ selected ~ ' 没有已保存的日报' if selected else '尚无盘后日报' }}</strong>
+休市日不生成；只有交易日历确认开市后才扫描。此处不会以昨天的数据代替所选日期。</div>
+{% else %}
+{% set r = entry.report %}
+<section class="card mb-3" aria-labelledby="report-status">
+    <div class="card-header desk-toolbar"><h2 id="report-status">{{ entry.trade_date }} ·
+        {% if r and r.complete %}已发布{% elif entry.last_attempt %}数据待补{% else %}正在核对{% endif %}</h2>
+        {% if entry.last_attempt %}<small>最近核对 {{ entry.last_attempt }}（{{ entry.last_slot }} 批次）</small>{% endif %}</div>
+    <div class="card-body">
+        {% if entry.check_note %}<p class="alert alert-warning">{{ entry.check_note }}</p>{% endif %}
+        {% if r and r.total is not none %}
+        <div class="desk-metrics">
+            {% for label, value in [('核对范围', r.total), ('可判定', r.checked), ('不适用', r.excluded), ('待补', r.missing)] %}
+            <div><small>{{ label }}</small><strong>{{ value }}</strong> 只</div>{% endfor %}
+        </div>
+        <p class="small mb-1">数据截至 {{ entry.as_of }} · 上一市场交易日 {{ r.previous }} · 不适用含已确认全天停牌、不在市及无涨跌幅限制。</p>
+        {% endif %}
+        {% if not r or not r.complete %}<p class="mb-1">尚不能给出全市场结论。未取得数据不等于零命中。</p>{% endif %}
+        {% if r and r.reasons %}<ul>{% for reason, n in r.reasons.items() %}<li>{{ reason }}：{{ n }} 只</li>{% endfor %}</ul>{% endif %}
+        {% if r and r.issues %}<details><summary>数据来源提示</summary><ul>{% for issue in r.issues %}<li>{{ issue }}</li>{% endfor %}</ul></details>{% endif %}
+    </div>
+</section>
+{% if r and r.total is not none %}
+{% for key, title, description in [
+    ('new', '新增双跌停', '相邻两个交易日都收在各自跌停价，且不是已连续三天的形态。按次日量占首日量从低到高排列。'),
+    ('rebound', '再次触板后回升', '前一天收跌停，次日最低价触及跌停、收盘高于跌停价。仅作对照，不并入双板。'),
+    ('continued', '三连及以上', '前一个市场交易日也已收跌停，不重复计入新增。'),
+    ('uncertain', '连续天数待核', '已核对两日收盘跌停，但此前一日的数据不足，暂不算新增。')
+] %}
+{% set rows = r[key] %}
+{% if key in ('new','rebound') or rows %}
+<section class="card mb-3"><div class="card-header desk-toolbar"><h2>{{ title }}</h2>
+    {% if r.complete or rows %}<span>{{ '已发现 ' if not r.complete }}{{ rows|length }} 只{% if key == 'new' and rows %} · 次日缩量 {{ rows|selectattr('shrinking')|list|length }} 只{% endif %}</span>{% endif %}</div>
+    <div class="card-body"><p class="small text-muted">{{ description }}</p>
+    {% if rows %}<div class="table-responsive"><table class="table table-sm align-middle">
+    <thead><tr><th>股票 / 行业</th><th>首日收盘 / 跌停</th><th>次日最低 / 收盘 / 跌停</th><th>两日成交量（手）</th><th>次日量 / 首日量</th><th>形态前 5 日中位量（手）</th><th>次日跌停开板次数</th></tr></thead>
+    <tbody>{% for stock in rows %}<tr>
+        <th scope="row">{{ stock.name or '简称待核' }} <span class="desk-stock-code">{{ stock.code }}</span><br><small class="text-muted">{{ stock.industry or '行业待核' }}</small></th>
+        <td>{{ '%.2f / %.2f'|format(stock.close1, stock.limit1) }}</td>
+        <td>{{ '%.2f / %.2f / %.2f'|format(stock.low2, stock.close2, stock.limit2) }}</td>
+        <td>{{ '{:,.2f} / {:,.2f}'.format(stock.vol1, stock.vol2) }}</td>
+        <td>{{ '%.1f%%'|format(100 * stock.ratio) }} · {{ '缩量' if stock.shrinking else '未缩量' }}</td>
+        <td>{{ '{:,.2f}'.format(stock.median5) if stock.median5 is not none else '常态量待核' }}</td>
+        <td>{{ stock.opens if stock.opens is not none else '待核' }}</td>
+    </tr>{% endfor %}</tbody></table></div>
+    {% elif r.complete %}<p class="desk-empty mb-0">本交易日无此形态。</p>
+    {% else %}<p class="desk-empty mb-0">已核对的数据中暂未发现，仍有数据待补。</p>{% endif %}
+    </div></section>{% endif %}
+{% endfor %}
+<p class="text-muted small">板块同步反弹、封板和开板的先后顺序均待分时证据复核。成交量为两天相同口径的日线成交量；缩量没有固定百分比门槛。日报不是买入信号。</p>
+{% endif %}
+{% endif %}
+{% endblock %}

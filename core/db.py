@@ -5,6 +5,7 @@ import datetime as _dt
 from contextlib import closing
 from uuid import uuid4
 from typing import NamedTuple
+from core import limit_down_reports
 from core.ma55_codes import monitor_code
 from core.stock_codes import ledger_code
 from core.watch_conditions import validate_conditions, describe_conditions
@@ -226,6 +227,7 @@ def init_db():
             conn.commit()
             for stmt, label in [
                 ("ALTER TABLE watch_plans ADD COLUMN ma55_plan_json TEXT", "watch_plans.ma55_plan_json"),
+                ("ALTER TABLE watch_events ADD COLUMN report_date TEXT", "watch_events.report_date"),
                 ("ALTER TABLE watch_events ADD COLUMN read_at TEXT", "watch_events.read_at"),
                 ("ALTER TABLE watch_events ADD COLUMN max_gain_pct REAL", "watch_events.max_gain_pct"),
                 ("ALTER TABLE watch_events ADD COLUMN max_drawdown_pct REAL", "watch_events.max_drawdown_pct"),
@@ -325,6 +327,7 @@ def init_db():
                     FOREIGN KEY(plan_id) REFERENCES watch_plans(id) ON DELETE CASCADE
                 )
             """)
+            limit_down_reports.init_schema(conn)
             _init_live55(conn)
             # Adopt only already watched securities. A deliberate independent 55 opt-out wins.
             for (raw,) in conn.execute("SELECT code FROM stock_watchlist WHERE enabled=1").fetchall():

@@ -190,7 +190,7 @@
         <div class="list-group list-group-flush">
             {% for event in watch_events[:20] %}
             <div class="list-group-item small"><span class="text-muted">{{ event.triggered_at }}</span>
-                {{ event.name or event.code }} · {{ event.message }}（{{ event.price }}）</div>
+                {{ event.name or event.code }} · {{ event.message }}{% if event.event_type == 'limit_down_report' %} · <a href="/limit-down?day={{ event.report_date }}">查看日报</a>{% else %}（{{ event.price }}）{% endif %}</div>
             {% endfor %}
         </div>
     </div>

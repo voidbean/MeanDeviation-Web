@@ -154,7 +154,8 @@ class SnapshotReader:
             raise ValueError("after_id 须为非负整数，limit 范围 1–100")
         with self.connect() as conn:
             # Always ASC, including after_id=0: pagination must not skip older events.
-            rows = conn.execute("""SELECT id,code,name,event_type,priority,price,message,triggered_at,
+            rows = conn.execute("""SELECT id,code,name,event_type,priority,
+                CASE WHEN event_type = 'limit_down_report' THEN NULL ELSE price END AS price,message,triggered_at,
                 read_at,max_gain_pct,max_drawdown_pct,evaluated_at FROM watch_events
                 WHERE id>? ORDER BY id ASC LIMIT ?""", (after_id, limit + 1)).fetchall()
             batch = [dict(row) for row in rows[:limit]]

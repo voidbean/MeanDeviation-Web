@@ -29,6 +29,16 @@ class WatchNotifyTest(unittest.TestCase):
                 self.assertIn("55线·收线观察", call.args[0])
                 self.assertNotIn("规则触发", call.args[0])
 
+    def test_report_is_an_observation_without_a_stock_price(self):
+        with patch.object(watch_notify, "_save_cursor"), patch.object(watch_notify, "system_notification") as notify:
+            consumer = watch_notify.EventConsumer(0)
+            item = dict(id=1, name="双跌停日报", event_type="limit_down_report", price=0,
+                        message="2026-12-02 已发布")
+            consumer.handle(item); consumer.handle(item)
+            notify.assert_called_once()
+            self.assertIn("盘后复盘", notify.call_args.args[0])
+            self.assertEqual(notify.call_args.args[1], item["message"])
+
     def test_consumer_persists_cursor_and_deduplicates(self):
         with tempfile.TemporaryDirectory() as folder:
             cursor = Path(folder) / "cursor"

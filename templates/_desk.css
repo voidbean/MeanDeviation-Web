@@ -119,7 +119,7 @@
 .desk-status-mark.is-error { background: var(--bs-danger-bg-subtle); color: var(--bs-danger-text-emphasis); }
 @media (max-width: 575px) {
     .desk-bar { display: block; padding-top: .8rem; }
-    .desk-nav { display: grid; grid-template-columns: repeat(4,1fr); gap: 0; margin: .45rem -.35rem 0; }
+    .desk-nav { display: grid; grid-template-columns: repeat(5,1fr); gap: 0; margin: .45rem -.35rem 0; }
     .desk-nav a { min-height: 42px; padding: .5rem .15rem; font-size: .86rem; }
     .desk-page-head { padding-block: 1.1rem 1rem; }
     .desk-page-head p { font-size: .85rem; }

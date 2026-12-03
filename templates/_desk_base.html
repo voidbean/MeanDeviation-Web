@@ -17,7 +17,7 @@
     <div class="desk-wrap desk-bar">
         <a class="desk-brand" href="/" aria-label="8848 策略研究台首页"><b>8848</b><span>策略研究台</span></a>
         <nav class="desk-nav" aria-label="主导航">
-            {% for key, path, label in [('stock', '/', '个股分析'), ('watch', '/batch', '自选盯盘'), ('sector', '/sector', '板块轮动'), ('review', '/review', '交易复盘')] %}
+            {% for key, path, label in [('stock', '/', '个股分析'), ('watch', '/batch', '自选盯盘'), ('sector', '/sector', '板块轮动'), ('review', '/review', '交易复盘'), ('limit_down', '/limit-down', '盘后日报')] %}
             <a href="{{ path }}"{% if key == nav_key %} aria-current="{{ 'location' if subpage else 'page' }}"{% endif %}>{{ label }}</a>
             {% endfor %}
         </nav>

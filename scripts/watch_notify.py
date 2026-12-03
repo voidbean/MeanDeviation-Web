@@ -88,13 +88,13 @@ class EventConsumer:
             _save_cursor(self.cursor)
         name = item.get("name") or item.get("code") or "未知标的"
         event_type = {"calibration": "AI校准", "breakout_followup": "持续走强·状态观察",
-                      "ma55_signal": "55线·收线观察"}.get(
+                      "limit_down_report": "盘后复盘", "ma55_signal": "55线·收线观察"}.get(
             item.get("event_type"), "规则触发")
         priority = str(item.get("priority") or "observe")
         price = item.get("price")
         title = f"8848 · {name} · {event_type}"
         message = str(item.get("message") or "")
-        if price is not None:
+        if price is not None and item.get("event_type") != "limit_down_report":
             message = f"{message}（{price}）"
         _log(f"[{priority}] {title} {message}")
         system_notification(title, message, priority)
