@@ -202,6 +202,119 @@ class DailyJobTests(unittest.TestCase):
         self.set_time(16,15); self.job.tick()
         self.assertTrue(self.data()['report']['complete'])
 
+    def test_manual_request_does_not_claim_or_queue_before_1600_or_on_closed_days(self):
+        enqueue = Mock()
+        self.assertEqual(self.job.request_today(enqueue), ('2026-12-02', 'early'))
+        self.calendar.assert_not_called()
+        self.set_time(16, 2, dt.date(2026, 10, 10))  # 调休上班的周六，不是交易日。
+        self.calendar.return_value = ['20261009']
+        self.assertEqual(self.job.request_today(enqueue), ('2026-10-10', 'closed'))
+        self.job.tick()
+        self.calendar.assert_called_once()
+        enqueue.assert_not_called()
+        self.assertIsNone(self.data())
+
+    def test_manual_calendar_failure_is_throttled_but_does_not_skip_next_auto_slot(self):
+        self.calendar.side_effect = [RuntimeError('down'), DAYS]
+        self.set_time(16, 14)
+        self.now += dt.timedelta(seconds=55)
+        enqueue = Mock()
+        for _ in range(2):
+            self.assertEqual(self.job.request_today(enqueue)[1], 'calendar_unavailable')
+        self.calendar.assert_called_once()
+        enqueue.assert_not_called()
+        self.assertIsNone(self.data())
+        self.set_time(16, 15); self.job.tick()
+        self.assertTrue(self.data()['report']['complete'])
+        self.assertEqual(self.calendar.call_count, 2)
+
+    def test_concurrent_button_and_scheduler_share_lease_and_complete_result(self):
+        self.set_time(16, 2)
+        queue = []
+        enqueue = lambda fn, *args: queue.append((fn, args))
+        self.assertEqual(self.job.request_today(enqueue), ('2026-12-02', 'claimed'))
+        self.collect.assert_not_called()  # HTTP 先返回；耗时的行情扫描不在请求里跑。
+        other_worker = self.scheduler()
+        self.assertEqual(other_worker.request_today(enqueue)[1], 'busy')
+        other_worker.tick()
+        self.assertEqual(len(queue), 1)
+        fn, args = queue.pop()
+        fn(*args)
+        self.assertEqual(other_worker.request_today(enqueue)[1], 'complete')
+        self.assertEqual(queue, [])
+        self.set_time(17, 5); other_worker.tick()
+        self.assertEqual(self.data()['last_slot'], '17:05')
+        self.assertEqual(self.collect.call_count, 2)
+        self.publish.assert_called_once()
+
+    def test_button_retries_partial_same_slot_after_cooldown_without_consuming_next_slot(self):
+        self.set_time(16, 0)
+        self.feed.tables['daily', D2] = []
+        self.job.tick()
+        immediate = lambda fn, *args: fn(*args)
+        self.now += dt.timedelta(seconds=59)
+        self.assertEqual(self.job.request_today(immediate)[1], 'cooldown')
+        self.now += dt.timedelta(seconds=1)
+        self.assertEqual(self.job.request_today(immediate)[1], 'claimed')
+        self.assertEqual(self.collect.call_count, 2)
+        self.assertEqual(self.data()['last_slot'], '16:00')
+        self.publish.assert_not_called()
+        self.feed = Feed()
+        self.set_time(16, 15); self.job.tick()
+        self.assertTrue(self.data()['report']['complete'])
+        self.assertEqual(self.data()['last_slot'], '16:15')
+
+    def test_failed_final_reconciliation_can_be_retried_without_duplicate_notice(self):
+        self.set_time(16, 0); self.job.tick()
+        self.feed.tables['daily', D2] = []
+        self.set_time(17, 5); self.job.tick()
+        self.assertTrue(self.data()['report']['complete'])  # 保留上一版，不妨碍手动补核。
+        self.assertTrue(self.data()['check_note'])
+        self.feed = Feed()
+        self.set_time(18, 0)
+        self.assertEqual(self.job.request_today(lambda fn, *args: fn(*args))[1], 'claimed')
+        self.assertEqual(self.data()['check_note'], '')
+        self.assertEqual(self.data()['last_slot'], '17:05')
+        self.publish.assert_called_once()
+
+    def test_post_button_ignores_historical_selection_and_redirects_to_today(self):
+        self.set_time(16, 3)
+        app = FastAPI(); app.state.limit_down_scheduler = self.job
+        web.register(app, Jinja2Templates(directory=str(Path(__file__).resolve().parents[1]/'templates')))
+        with TestClient(app) as client, patch.object(config, 'DB_PATH', self.path):
+            self.assertNotIn('已有完整日报', client.get('/limit-down?day=2026-10-01&notice=complete').text)
+            self.assertEqual(client.get('/limit-down/run-today').status_code, 405)
+            r = client.post('/limit-down/run-today', headers={'sec-fetch-site':'cross-site'})
+            self.assertEqual(r.status_code, 403)
+            r = client.post('/limit-down/run-today', headers={'origin':'https://external.invalid'})
+            self.assertEqual(r.status_code, 403)
+            self.calendar.assert_not_called()
+            r = client.post('/limit-down/run-today?day=2026-10-01', data={'day':'2026-10-01'}, follow_redirects=False)
+            self.assertEqual((r.status_code, r.headers['location']), (303, '/limit-down?day=2026-12-02'))
+            page = client.get(r.headers['location'])
+            self.assertIn('已发布', page.text)
+            self.assertNotIn('后台正在核对', page.text)
+            self.assertIn('没有重复扫描', client.post('/limit-down/run-today').text)
+            self.collect.assert_called_once()
+            self.assertEqual(store.read(self.path)[0], ['2026-12-02'])
+
+    def test_running_report_updates_using_reads_only_and_expires_crashed_lease(self):
+        day = '2026-12-02'
+        store.claim(self.path, day, '16:00', dt.datetime.now(dt.timezone.utc).timestamp(), manual=True)
+        app = FastAPI()
+        web.register(app, Jinja2Templates(directory=str(Path(__file__).resolve().parents[1]/'templates')))
+        with TestClient(app) as client, patch.object(config, 'DB_PATH', self.path):
+            page = client.get('/limit-down?day=' + day).text
+            self.assertIn('后台正在核对', page)
+            self.assertIn('location.replace(', page)
+            with contextlib.closing(sqlite3.connect(self.path)) as con, con:
+                con.execute('UPDATE limit_down_reports SET lease_until=0 WHERE trade_date=?', (day,))
+            page = client.get('/limit-down?day=' + day).text
+            self.assertNotIn('后台正在核对', page)
+            self.assertNotIn('location.replace(', page)
+            self.assertIn('数据待补', page)
+        self.collect.assert_not_called()
+
     def test_calendar_requires_explicit_open_and_all_dates_across_long_holiday(self):
         day = dt.date(2026,10,8)
         def query(api, params):

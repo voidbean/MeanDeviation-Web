@@ -88,6 +88,17 @@ class ResearchDeskInteractionTests(unittest.TestCase):
         page.locator("details > summary").click()
         expect(page.get_by_role("link", name="2026-12-02")).to_have_attribute("href", "/limit-down?day=2026-12-02")
 
+    def test_manual_report_button_posts_today_independently_of_history_picker(self):
+        self.open("limit_down", dates=["2026-12-01"], selected="2026-12-01", entry=None)
+        page = self.page
+        form = page.get_by_role("button", name="生成／补查今日日报")
+        self.assertEqual(form.locator("xpath=..").get_attribute("method"), "post")
+        page.route("**/limit-down/run-today", lambda r: r.fulfill(content_type="text/html", body="ok"))
+        with page.expect_request("**/limit-down/run-today") as sent:
+            form.click()
+        self.assertEqual(sent.value.method, "POST")
+        self.assertFalse(sent.value.post_data)
+
     def test_watchlist_filter_and_keyboard_sort_keep_stock_targets(self):
         from playwright.sync_api import expect
 

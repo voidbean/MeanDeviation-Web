@@ -15,16 +15,24 @@ def init_schema(conn):
     )""")
 
 
-def claim(path, day, slot, now):
+def claim(path, day, slot, now, *, manual=False):
+    """同一个租约同时保护定时和手动任务。手动可补同批次缺数，不抢跑以后的时点。"""
     with closing(sqlite3.connect(path)) as conn, conn:
         conn.execute("BEGIN IMMEDIATE")
-        row = conn.execute("SELECT last_slot,complete,lease_until FROM limit_down_reports WHERE trade_date=?",
-                           (day,)).fetchone()
+        row = conn.execute("""SELECT last_slot,complete,lease_until,check_note,
+            CAST(strftime('%s',last_attempt || '+08:00') AS INTEGER)
+            FROM limit_down_reports WHERE trade_date=?""", (day,)).fetchone()
         if row:
-            if row[0] >= slot or (row[1] and slot != "17:05"):
-                return "done", None
-            if row[2] > now:
+            last_slot, complete, lease_until, check_note, last_attempt = row
+            if lease_until > now:
                 return "busy", None
+            if manual:
+                if complete and not check_note:
+                    return "complete", None
+                if last_attempt is not None and now < last_attempt + 60:
+                    return "cooldown", None
+            elif last_slot >= slot or (complete and slot != "17:05"):
+                return "done", None
         lease = uuid4().hex
         conn.execute("""INSERT INTO limit_down_reports(trade_date,lease,lease_until) VALUES(?,?,?)
             ON CONFLICT(trade_date) DO UPDATE SET lease=excluded.lease,lease_until=excluded.lease_until""",
@@ -79,7 +87,8 @@ def read(path, day=None):
         conn.row_factory = sqlite3.Row
         dates = [r[0] for r in conn.execute("SELECT trade_date FROM limit_down_reports ORDER BY trade_date DESC LIMIT 60")]
         selected = day or (dates[0] if dates else None)
-        row = conn.execute("""SELECT trade_date,last_slot,last_attempt,as_of,check_note,payload
+        row = conn.execute("""SELECT trade_date,last_slot,last_attempt,as_of,check_note,payload,
+            lease IS NOT NULL AND lease_until > CAST(strftime('%s','now') AS INTEGER) AS running
             FROM limit_down_reports WHERE trade_date=?""", (selected,)).fetchone()
         result = dict(row) if row else None
         if result:

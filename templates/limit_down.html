@@ -12,12 +12,17 @@
             <button class="btn btn-sm btn-primary" type="submit">查看日报</button>
             {% if dates %}<a class="btn btn-sm btn-outline-secondary" href="/limit-down">最近一期</a>{% endif %}
         </form>
+        <form method="post" action="/limit-down/run-today" class="desk-actions">
+            <button class="btn btn-sm btn-outline-primary" type="submit">生成／补查今日日报</button>
+            <small class="text-muted">只处理今天，不使用历史查询日期</small>
+        </form>
         <small class="text-muted">北京时间 · 16:00 首扫，缺数时 16:15 / 16:30 补查，17:05 对账</small>
     </div>
     {% if dates %}<details class="px-3 pb-3"><summary>已归档的交易日</summary>
     <div class="desk-actions mt-2">{% for date in dates %}<a href="/limit-down?day={{ date }}">{{ date }}</a>{% endfor %}</div>
     </details>{% endif %}
 </section>
+{% if notice %}<p class="alert alert-info" role="status">{{ notice }}</p>{% endif %}
 {% if archive_unavailable %}
 <div class="card desk-empty"><strong>日报存档暂时无法读取</strong>请稍后重试，不代表没有候选股票。</div>
 {% elif not entry %}
@@ -27,9 +32,11 @@
 {% set r = entry.report %}
 <section class="card mb-3" aria-labelledby="report-status">
     <div class="card-header desk-toolbar"><h2 id="report-status">{{ entry.trade_date }} ·
-        {% if r and r.complete %}已发布{% elif entry.last_attempt %}数据待补{% else %}正在核对{% endif %}</h2>
+        {% if r and r.complete %}已发布{% elif entry.running %}正在核对{% else %}数据待补{% endif %}</h2>
         {% if entry.last_attempt %}<small>最近核对 {{ entry.last_attempt }}（{{ entry.last_slot }} 批次）</small>{% endif %}</div>
     <div class="card-body">
+        {% if entry.running %}<p class="alert alert-info" role="status">后台正在核对，完成后此页会自动更新，无需重复点击。
+            <a href="/limit-down?day={{ entry.trade_date }}">刷新进度</a></p>{% endif %}
         {% if entry.check_note %}<p class="alert alert-warning">{{ entry.check_note }}</p>{% endif %}
         {% if r and r.total is not none %}
         <div class="desk-metrics">
@@ -72,5 +79,10 @@
 {% endfor %}
 <p class="text-muted small">板块同步反弹、封板和开板的先后顺序均待分时证据复核。成交量为两天相同口径的日线成交量；缩量没有固定百分比门槛。日报不是买入信号。</p>
 {% endif %}
+{% endif %}
+{% endblock %}
+{% block scripts %}
+{% if entry and entry.running %}
+<script>setTimeout(() => location.replace('/limit-down?day=' + encodeURIComponent({{ entry.trade_date|tojson }})), 5000);</script>
 {% endif %}
 {% endblock %}
