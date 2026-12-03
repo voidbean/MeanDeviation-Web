@@ -1,0 +1,41 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>{{ page_title }} · 8848 策略研究台</title>
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css" rel="stylesheet">
+    <style>
+        {% include '_desk.css' %}
+        {% block page_css %}{% endblock %}
+    </style>
+    {% if use_markdown %}{% include '_note_markdown.html' %}{% endif %}
+</head>
+<body class="desk-app">
+<a class="desk-skip" href="#desk-main">跳到正文</a>
+<header class="desk-mast">
+    <div class="desk-wrap desk-bar">
+        <a class="desk-brand" href="/" aria-label="8848 策略研究台首页"><b>8848</b><span>策略研究台</span></a>
+        <nav class="desk-nav" aria-label="主导航">
+            {% for key, path, label in [('stock', '/', '个股分析'), ('watch', '/batch', '自选盯盘'), ('sector', '/sector', '板块轮动'), ('review', '/review', '交易复盘')] %}
+            <a href="{{ path }}"{% if key == nav_key %} aria-current="{{ 'location' if subpage else 'page' }}"{% endif %}>{{ label }}</a>
+            {% endfor %}
+        </nav>
+    </div>
+</header>
+<main class="desk-wrap" id="desk-main" tabindex="-1">
+    <header class="desk-page-head">
+        <div>
+            <div class="desk-folio" aria-hidden="true">{{ folio }}</div>
+            <h1>{{ page_title }}</h1>
+            {% if page_intro %}<p>{{ page_intro }}</p>{% endif %}
+        </div>
+        {% block page_meta %}{% endblock %}
+    </header>
+    {% block content %}{% endblock %}
+</main>
+{% block overlays %}{% endblock %}
+<script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/js/bootstrap.bundle.min.js"></script>
+{% block scripts %}{% endblock %}
+</body>
+</html>

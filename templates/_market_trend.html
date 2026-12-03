@@ -1,0 +1,18 @@
+{# 三大指数走势对比图 #}
+{% if index_trend %}
+<div class="card mb-3">
+    <div class="card-header bg-white d-flex justify-content-between align-items-center">
+        <h6 class="mb-0">大盘走势（近20日）</h6>
+        <small class="text-muted">相对首日涨跌幅对比</small>
+    </div>
+    <div class="card-body p-2">
+        <div id="index-trend-chart" style="width:100%;height:180px;"></div>
+    </div>
+</div>
+{% else %}
+<div class="card mb-3">
+    <div class="card-body py-2 text-center text-muted small">
+        大盘走势：请先运行 <code>fetch_history.py</code> 拉取指数数据
+    </div>
+</div>
+{% endif %}

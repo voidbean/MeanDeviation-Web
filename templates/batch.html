@@ -1,178 +1,136 @@
-<!DOCTYPE html>
-<html lang="zh-CN">
-<head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>自选股详情 · 8848</title>
-    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css" rel="stylesheet">
-    <style>
-        body { background-color: #f8f9fa; }
-        .main-container { margin-top: 30px; margin-bottom: 40px; }
-        @media (min-width: 992px) { .main-container { margin-top: 40px; } }
-        .signal-pill { font-size: 0.78rem; }
-        .sortable { cursor: pointer; user-select: none; }
-        .sortable:hover { background: #f0f0f0; }
-        .sort-icon { font-size: 0.7rem; color: #aaa; margin-left: 2px; }
-        .row-danger   { background-color: #fff5f5; }
-        .row-warning  { background-color: #fffdf0; }
-        .row-primary  {}
-        .pct-up   { color: #dc3545; font-weight: 600; }
-        .pct-down { color: #198754; font-weight: 600; }
-        .pct-flat { color: #6c757d; }
-        .filter-btns .btn { font-size: 0.8rem; }
-    </style>
-</head>
-<body>
-
-<div class="container-fluid main-container">
-
-    <div class="row mb-3">
-        <div class="col-12 d-flex align-items-center gap-3">
-            <nav aria-label="breadcrumb">
-                <ol class="breadcrumb mb-0">
-                    <li class="breadcrumb-item"><a href="/">← 返回</a></li>
-                    <li class="breadcrumb-item active" aria-current="page">自选股详情</li>
-                </ol>
-            </nav>
-            {% if batch_time %}
-            <span class="text-muted small">分析时间：{{ batch_time }}</span>
-            {% endif %}
-            <a href="#today-watch-plans-card" class="btn btn-outline-success btn-sm ms-auto">
+{% extends '_desk_base.html' %}
+{% set nav_key = 'watch' %}
+{% set folio = '02 / WATCHLIST' %}
+{% set page_title = '自选盯盘' %}
+{% set page_intro = '核对自选股信号，查看今日规则、次日草稿和历史计划。' %}
+{% block page_meta %}
+<div class="desk-meta">{% if batch_time %}<span>分析时间<b>{{ batch_time }}</b></span>{% endif %}<span>可用现金<b>{{ '%.2f'|format(available_cash) }} 元</b></span></div>
+{% endblock %}
+{% block page_css %}
+#batch-table { min-width: 54rem; }
+#batch-table .row-danger { --bs-table-bg: #fff8f7; }
+#batch-table .row-warning { --bs-table-bg: #fffdf4; }
+.signal-pill { font-size: .78rem; }
+{% endblock %}
+{% block content %}
+    <div class="desk-toolbar mb-3">
+        <nav class="desk-actions" aria-label="计划索引">
+            <a href="#today-watch-plans-card" class="btn btn-outline-secondary btn-sm">
                 今日计划{% if today_plans %}（{{ today_plans | length }}）{% endif %}
             </a>
             <a href="#watch-plan-history-card" class="btn btn-outline-secondary btn-sm">
                 历史计划{% if history_plan_groups %}（{{ history_plan_groups | length }}日）{% endif %}
             </a>
+        </nav>
+        <div class="desk-actions">
             <form action="/analyze_batch" method="post">
                 <button type="submit" class="btn btn-outline-primary btn-sm">刷新信号</button>
             </form>
             <form action="/watch_plans/generate" method="post">
                 <input type="hidden" name="target" value="next">
-                <button type="submit" class="btn btn-primary btn-sm">AI生成次日计划</button>
+                <button type="submit" class="btn btn-primary btn-sm">生成次日计划（AI）</button>
             </form>
             <form action="/watch_plans/generate" method="post">
                 <input type="hidden" name="target" value="today">
                 <button type="submit" class="btn btn-outline-success btn-sm" title="已启用或有执行反馈的计划只更新55说明，不重置规则">{{ '更新今日预案' if today_plans else '补生成今日计划' }}</button>
             </form>
-            <span class="badge text-bg-light border">可用现金：{{ '%.2f'|format(available_cash) }}</span>
         </div>
     </div>
 
     {% if plan_message %}<div class="alert alert-success py-2">{{ plan_message }}</div>{% endif %}
     {% if plan_error %}<div class="alert alert-danger py-2">{{ plan_error }}</div>{% endif %}
 
-    {% if not batch_results %}
-    <div class="row">
-        <div class="col-12">
-            <div class="card shadow-sm">
-                <div class="card-body text-center text-muted py-5">
-                    暂无自选股分析数据，请先点击"刷新信号"。
-                </div>
+    <section class="card">
+        <div class="card-header d-flex align-items-baseline justify-content-between"><h2>自选信号</h2><small class="text-muted">{{ (batch_results or []) | length }} 只股票</small></div>
+        {% if not batch_results %}
+        <div class="desk-empty"><strong>暂无自选股分析数据</strong>点击上方「刷新信号」获取最新一轮结果。</div>
+        {% else %}
+        <div class="card-body">
+            <div class="desk-filter-list mb-3" id="signal-filter-btns" role="group" aria-label="按信号筛选">
+                {% for key, label in [('', '全部'), ('danger', '止损/破位'), ('warning', '黄金坑/动态止盈'), ('primary', '强支撑'), ('info', '常规买点/持有'), ('secondary', '观望')] %}
+                <button type="button" class="btn btn-sm{% if not key %} active{% endif %}" id="sf-{{ key or 'all' }}" data-filter="{{ key }}"
+                        aria-pressed="{{ 'false' if key else 'true' }}" onclick="filterSignal(this.dataset.filter)">{{ label }}{% if not key %} ({{ batch_results|length }}){% endif %}</button>
+                {% endfor %}
+            </div>
+            <p class="d-sm-none text-muted small mb-2">左右滑动表格，可查看盯盘开关和更多价位。</p>
+            <div class="table-responsive">
+                <table class="table table-hover table-sm mb-0" id="batch-table">
+                    <thead class="table-light">
+                    <tr>
+                        {% for key, label in [('name','名称'), ('current_price','现价'), ('signal','信号'), ('pct','涨跌幅'), ('','盯盘（含55线）'), ('code','代码'), ('avg_price','均价'), ('upper_line','上轨'), ('lower_line','下轨'), ('','F382'), ('','F618'), ('','F786')] %}
+                        {% if key %}
+                        <th scope="col"><button type="button" class="desk-sort" onclick="sortTable('{{ key }}')">{{ label }} <span class="sort-icon" id="sort-{{ key }}" aria-hidden="true">↕</span></button></th>
+                        {% else %}
+                        <th scope="col"{% if label == '盯盘（含55线）' %} title="开关同步切换东财55收线提醒；普通价格规则仍需启用盯盘计划"{% endif %}>{{ label }}</th>
+                        {% endif %}
+                        {% endfor %}
+                    </tr>
+                    </thead>
+                    <tbody id="batch-tbody">
+                    {% for r in batch_results %}
+                    {% set open_p = r.get('open', 0) %}
+                    {% set pct = ((r.current_price - open_p) / open_p * 100) | round(2) if open_p and open_p > 0 else None %}
+                    <tr class="row-{{ r.advice_class }}"
+                        data-signal="{{ r.advice_class }}"
+                        data-name="{{ r.name }}"
+                        data-code="{{ r.code }}"
+                        data-current_price="{{ r.current_price }}"
+                        data-pct="{{ pct if pct is not none else 0 }}"
+                        data-avg_price="{{ r.avg_price }}"
+                        data-upper_line="{{ r.upper_line }}"
+                        data-lower_line="{{ r.lower_line }}"
+                        data-signal-order="{{ {'danger':0,'warning':1,'primary':2,'info':3,'secondary':4}.get(r.advice_class, 5) }}">
+                        <td>
+                            <form action="/analyze" method="post">
+                                <input type="hidden" name="stock_code" value="{{ r.code }}">
+                                <button type="submit" class="btn btn-link btn-sm text-start text-decoration-none text-nowrap p-0">{{ r.name }}</button>
+                            </form>
+                            <small class="text-muted d-block d-sm-none">{{ r.code }}</small>
+                        </td>
+                        <td>{{ r.current_price }}</td>
+                        <td>
+                            <span class="badge bg-{{ r.advice_class }} signal-pill
+                                {%- if r.advice_class in ('warning', 'info') %} text-dark{% endif %}">
+                                {{ r.signal }}
+                            </span>
+                        </td>
+                        <td>
+                            {% if pct is not none %}
+                                {% if pct > 0 %}
+                                    <span class="pct-up">+{{ pct }}%</span>
+                                {% elif pct < 0 %}
+                                    <span class="pct-down">{{ pct }}%</span>
+                                {% else %}
+                                    <span class="pct-flat">0%</span>
+                                {% endif %}
+                            {% else %}
+                                <span class="pct-flat">-</span>
+                            {% endif %}
+                        </td>
+                        <td>
+                            <div class="form-check form-switch mb-0">
+                                <input class="form-check-input watch-toggle" type="checkbox"
+                                       aria-label="{{ r.name }} 盯盘" data-code="{{ r.code }}" {% if watch_map.get(r.code, false) %}checked{% endif %}>
+                            </div>
+                        </td>
+                        <td class="text-muted">{{ r.code }}</td>
+                        <td>{{ r.avg_price }}</td>
+                        <td>{{ r.upper_line }}</td>
+                        <td>{{ r.lower_line }}</td>
+                        <td class="text-muted small">{{ r.f382 if r.f382 else '-' }}</td>
+                        <td class="text-muted small">{{ r.f618 if r.f618 else '-' }}</td>
+                        <td class="text-muted small">{{ r.f786 if r.f786 else '-' }}</td>
+                    </tr>
+                    {% endfor %}
+                    </tbody>
+                </table>
             </div>
         </div>
-    </div>
-    {% else %}
-
-    <!-- 信号过滤 -->
-    <div class="row mb-2">
-        <div class="col-12 filter-btns d-flex flex-wrap gap-1" id="signal-filter-btns">
-            <button class="btn btn-secondary btn-sm active" onclick="filterSignal('')" id="sf-all">全部 ({{ batch_results|length }})</button>
-            <button class="btn btn-outline-danger btn-sm"   onclick="filterSignal('danger')"    id="sf-danger">止损/破位</button>
-            <button class="btn btn-outline-warning btn-sm"  onclick="filterSignal('warning')"   id="sf-warning">黄金坑/动态止盈</button>
-            <button class="btn btn-outline-primary btn-sm"  onclick="filterSignal('primary')"   id="sf-primary">强支撑</button>
-            <button class="btn btn-outline-info btn-sm"     onclick="filterSignal('info')"      id="sf-info">常规买点/持有</button>
-            <button class="btn btn-outline-secondary btn-sm" onclick="filterSignal('secondary')" id="sf-secondary">观望</button>
-        </div>
-    </div>
-
-    <div class="row">
-        <div class="col-12">
-            <div class="card shadow-sm">
-                <div class="card-body p-0">
-                    <div class="table-responsive">
-                        <table class="table table-hover table-sm mb-0" id="batch-table">
-                            <thead class="table-light">
-                            <tr>
-                                <th title="开关同步切换东财55收线提醒；普通价格规则仍需启用盯盘计划">盯盘（含55线）</th>
-                                <th class="sortable" onclick="sortTable('name')">名称 <span class="sort-icon" id="sort-name">↕</span></th>
-                                <th class="sortable" onclick="sortTable('code')">代码 <span class="sort-icon" id="sort-code">↕</span></th>
-                                <th class="sortable" onclick="sortTable('current_price')">现价 <span class="sort-icon" id="sort-current_price">↕</span></th>
-                                <th class="sortable" onclick="sortTable('pct')">涨跌幅 <span class="sort-icon" id="sort-pct">↕</span></th>
-                                <th class="sortable" onclick="sortTable('avg_price')">均价 <span class="sort-icon" id="sort-avg_price">↕</span></th>
-                                <th class="sortable" onclick="sortTable('upper_line')">上轨 <span class="sort-icon" id="sort-upper_line">↕</span></th>
-                                <th class="sortable" onclick="sortTable('lower_line')">下轨 <span class="sort-icon" id="sort-lower_line">↕</span></th>
-                                <th class="sortable" onclick="sortTable('signal')">信号 <span class="sort-icon" id="sort-signal">↕</span></th>
-                                <th>F382</th>
-                                <th>F618</th>
-                                <th>F786</th>
-                            </tr>
-                            </thead>
-                            <tbody id="batch-tbody">
-                            {% for r in batch_results %}
-                            {% set open_p = r.get('open', 0) %}
-                            {% set pct = ((r.current_price - open_p) / open_p * 100) | round(2) if open_p and open_p > 0 else None %}
-                            <tr class="row-{{ r.advice_class }}"
-                                data-signal="{{ r.advice_class }}"
-                                data-name="{{ r.name }}"
-                                data-code="{{ r.code }}"
-                                data-current_price="{{ r.current_price }}"
-                                data-pct="{{ pct if pct is not none else 0 }}"
-                                data-avg_price="{{ r.avg_price }}"
-                                data-upper_line="{{ r.upper_line }}"
-                                data-lower_line="{{ r.lower_line }}"
-                                data-signal-order="{{ {'danger':0,'warning':1,'primary':2,'info':3,'secondary':4}.get(r.advice_class, 5) }}">
-                                <td>
-                                    <div class="form-check form-switch mb-0">
-                                        <input class="form-check-input watch-toggle" type="checkbox"
-                                               data-code="{{ r.code }}" {% if watch_map.get(r.code, false) %}checked{% endif %}>
-                                    </div>
-                                </td>
-                                <td>
-                                    <a href="javascript:void(0)"
-                                       onclick="analyzeStock('{{ r.code }}')"
-                                       class="text-decoration-none fw-semibold">{{ r.name }}</a>
-                                </td>
-                                <td class="text-muted">{{ r.code }}</td>
-                                <td>{{ r.current_price }}</td>
-                                <td>
-                                    {% if pct is not none %}
-                                        {% if pct > 0 %}
-                                            <span class="pct-up">+{{ pct }}%</span>
-                                        {% elif pct < 0 %}
-                                            <span class="pct-down">{{ pct }}%</span>
-                                        {% else %}
-                                            <span class="pct-flat">0%</span>
-                                        {% endif %}
-                                    {% else %}
-                                        <span class="pct-flat">-</span>
-                                    {% endif %}
-                                </td>
-                                <td>{{ r.avg_price }}</td>
-                                <td>{{ r.upper_line }}</td>
-                                <td>{{ r.lower_line }}</td>
-                                <td>
-                                    <span class="badge bg-{{ r.advice_class }} signal-pill
-                                        {%- if r.advice_class in ('warning', 'info') %} text-dark{% endif %}">
-                                        {{ r.signal }}
-                                    </span>
-                                </td>
-                                <td class="text-muted small">{{ r.f382 if r.f382 else '-' }}</td>
-                                <td class="text-muted small">{{ r.f618 if r.f618 else '-' }}</td>
-                                <td class="text-muted small">{{ r.f786 if r.f786 else '-' }}</td>
-                            </tr>
-                            {% endfor %}
-                            </tbody>
-                        </table>
-                    </div>
-                </div>
-            </div>
-        </div>
-    </div>
-
-    {% endif %}
+        {% endif %}
+    </section>
 
     {% if watch_plans %}
-    <div class="card shadow-sm mt-3">
+    <div class="card mt-3">
         <div class="card-header d-flex align-items-center">
             <strong>{{ plan_date }} 次日盯盘计划</strong>
             {% if watch_plans | selectattr('status', 'equalto', 'draft') | list %}
@@ -184,7 +142,7 @@
         </div>
         <div class="card-body">
             {% for plan in watch_plans %}
-            <div class="border rounded p-2 mb-2">
+            <div class="desk-plan">
                 <div><strong>{{ plan.name or plan.code }}</strong> <span class="text-muted">{{ plan.code }}</span>
                     <span class="badge bg-{{ 'success' if plan.status == 'active' else 'secondary' }}">{{ {'active':'已启用', 'draft':'草稿', 'observe':'仅预案，无需启用'}.get(plan.status, plan.status) }}</span>
                     <span class="ms-2">{{ plan.bias }}</span>
@@ -208,7 +166,7 @@
     {% endif %}
 
     {% if watch_revisions %}
-    <div class="card shadow-sm mt-3">
+    <div class="card mt-3">
         <div class="card-header"><strong>今日计划校准时间线</strong></div>
         <div class="list-group list-group-flush">
             {% for revision in watch_revisions %}
@@ -227,7 +185,7 @@
     {% endif %}
 
     {% if watch_events %}
-    <div class="card shadow-sm mt-3">
+    <div class="card mt-3">
         <div class="card-header"><strong>最近盯盘提醒</strong></div>
         <div class="list-group list-group-flush">
             {% for event in watch_events[:20] %}
@@ -238,7 +196,7 @@
     </div>
     {% endif %}
 
-    <div class="card shadow-sm mt-3 border-success" id="today-watch-plans-card">
+    <div class="card mt-3" id="today-watch-plans-card">
         <div class="card-header d-flex align-items-center">
             <strong>{{ today_date }} 今日盯盘计划</strong>
             {% if today_plans | selectattr('status', 'equalto', 'draft') | list %}
@@ -251,7 +209,7 @@
         {% if today_plans %}
         <div class="card-body py-2">
             {% for plan in today_plans %}
-            <div class="border rounded p-2 mb-2">
+            <div class="desk-plan">
                 <div>
                     <strong>{{ plan.name or plan.code }}</strong>
                     <span class="text-muted">{{ plan.code }}</span>
@@ -297,7 +255,7 @@
         {% endif %}
     </div>
 
-    <div class="card shadow-sm mt-3" id="watch-plan-history-card">
+    <div class="card mt-3" id="watch-plan-history-card">
         <div class="card-header"><strong>历史盯盘计划</strong></div>
         {% if history_plan_groups %}
         <div class="accordion accordion-flush" id="watch-plan-history">
@@ -340,37 +298,29 @@
         {% endif %}
     </div>
 
-</div>
+{% endblock %}
 
-<script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/js/bootstrap.bundle.min.js"></script>
+{% block scripts %}
 <script>
     // ── 信号过滤 ──────────────────────────────────────────────────────────────
     function filterSignal(cls) {
         document.querySelectorAll('#batch-tbody tr').forEach(tr => {
             tr.style.display = (!cls || tr.dataset.signal === cls) ? '' : 'none';
         });
-        document.querySelectorAll('#signal-filter-btns .btn').forEach(btn => {
-            btn.classList.remove('active', 'btn-secondary', 'btn-danger', 'btn-warning',
-                                 'btn-primary', 'btn-info');
-            btn.classList.add(btn.id === 'sf-all' ? 'btn-outline-secondary'
-                : btn.dataset.cls ? 'btn-outline-' + btn.dataset.cls : btn.className.match(/btn-outline-(\w+)/)?.[1] ? 'btn-outline-' + btn.className.match(/btn-outline-(\w+)/)[1] : 'btn-outline-secondary');
+        document.querySelectorAll('#signal-filter-btns [data-filter]').forEach(btn => {
+            const selected = btn.dataset.filter === cls;
+            btn.classList.toggle('active', selected);
+            btn.setAttribute('aria-pressed', String(selected));
         });
-        const activeId = cls ? 'sf-' + cls : 'sf-all';
-        const activeBtn = document.getElementById(activeId);
-        if (activeBtn) {
-            activeBtn.classList.remove(...activeBtn.classList);
-            activeBtn.classList.add('btn', 'btn-sm',
-                cls ? 'btn-' + cls : 'btn-secondary', 'active');
-        }
     }
 
     // ── 表格排序 ──────────────────────────────────────────────────────────────
     let _sortCol = 'signal';
     let _sortAsc = true;
 
-    const _SIGNAL_ORDER = { danger: 0, warning: 1, primary: 2, info: 3, secondary: 4 };
-
     function sortTable(col) {
+        const tbody = document.getElementById('batch-tbody');
+        if (!tbody) return;
         if (_sortCol === col) {
             _sortAsc = !_sortAsc;
         } else {
@@ -380,9 +330,12 @@
 
         document.querySelectorAll('.sort-icon').forEach(el => el.textContent = '↕');
         const icon = document.getElementById('sort-' + col);
-        if (icon) icon.textContent = _sortAsc ? '↑' : '↓';
+        document.querySelector('#batch-table [aria-sort]')?.removeAttribute('aria-sort');
+        if (icon) {
+            icon.textContent = _sortAsc ? '↑' : '↓';
+            icon.closest('th').setAttribute('aria-sort', _sortAsc ? 'ascending' : 'descending');
+        }
 
-        const tbody = document.getElementById('batch-tbody');
         const rows = Array.from(tbody.querySelectorAll('tr'));
 
         rows.sort((a, b) => {
@@ -436,20 +389,6 @@
         alert('规则已保存');
     }
 
-    // ── 点击名称跳回主页分析 ──────────────────────────────────────────────────
-    function analyzeStock(code) {
-        const form = document.createElement('form');
-        form.method = 'post';
-        form.action = '/analyze';
-        const input = document.createElement('input');
-        input.type = 'hidden';
-        input.name = 'stock_code';
-        input.value = code;
-        form.appendChild(input);
-        document.body.appendChild(form);
-        form.submit();
-    }
 </script>
 {% include '_monitor_center.html' %}
-</body>
-</html>
+{% endblock %}

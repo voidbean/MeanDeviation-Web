@@ -1,15 +1,16 @@
-<button type="button" class="btn btn-dark position-fixed bottom-0 end-0 m-3 shadow"
-        style="z-index:1070" data-bs-toggle="offcanvas" data-bs-target="#monitor-center" onclick="markMonitorRead()">
-    🔔 盯盘 <span id="monitor-unread" class="badge bg-danger d-none">0</span>
+<button type="button" class="desk-monitor-trigger" data-bs-toggle="offcanvas" data-bs-target="#monitor-center"
+        aria-controls="monitor-center" onclick="markMonitorRead()">
+    <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="M2 12h5l3-7 4 14 3-7h5"/></svg>
+    盯盘通知 <span id="monitor-unread" class="badge bg-danger d-none">0</span>
 </button>
-<div class="offcanvas offcanvas-end" tabindex="-1" id="monitor-center">
+<div class="offcanvas offcanvas-end" tabindex="-1" id="monitor-center" aria-labelledby="monitor-title">
     <div class="offcanvas-header">
-        <div><h5 class="offcanvas-title mb-0">盯盘通知</h5><small id="monitor-health" class="text-muted">检查行情中…</small></div>
-        <button type="button" class="btn-close" data-bs-dismiss="offcanvas"></button>
+        <div><div class="desk-folio" aria-hidden="true">8848 / MONITOR</div><h2 class="offcanvas-title h5 my-1" id="monitor-title">盯盘通知</h2><small id="monitor-health" class="text-muted">检查行情中…</small></div>
+        <button type="button" class="btn-close" data-bs-dismiss="offcanvas" aria-label="关闭盯盘通知"></button>
     </div>
     <div class="offcanvas-body p-0"><div id="monitor-event-list" class="list-group list-group-flush"></div></div>
 </div>
-<dialog id="watch-fill-dialog" class="border-0 rounded shadow p-4" style="width:min(94vw,460px)">
+<dialog id="watch-fill-dialog" class="shadow p-4" aria-labelledby="watch-fill-title">
     <form id="watch-fill-form">
         <h5 id="watch-fill-title">记录实际成交</h5>
         <p class="small text-muted">不是下单。提交后同步持仓、现金与交易记录；已在其他位置入账的成交请勿重复提交。</p>

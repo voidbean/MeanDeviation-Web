@@ -1,0 +1,23 @@
+<script defer src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/dompurify@3.5.0/dist/purify.min.js" integrity="sha384-DOUwTXbuiiQxlONuue5N42674XXDfjIJ/LTPtJMZ2ZV1Ir4NRQ3OnM/yM505YQAc" crossorigin="anonymous"></script>
+<script>
+function renderNoteProse(target, text) {
+    const rich = typeof marked !== 'undefined' && typeof DOMPurify !== 'undefined';
+    target.classList.toggle('note-plain', !rich);
+    if (rich) {
+        const html = marked.parse(text, {breaks: true});
+        target.replaceChildren(DOMPurify.sanitize(html, {
+            USE_PROFILES: {html: true}, RETURN_DOM_FRAGMENT: true, SANITIZE_NAMED_PROPS: true,
+            FORBID_TAGS: ['style'], FORBID_ATTR: ['style'],
+        }));
+    } else {
+        target.textContent = text;
+    }
+}
+
+document.addEventListener('DOMContentLoaded', () => {
+    document.querySelectorAll('[data-note-markdown].note-plain').forEach(target => {
+        if (target.textContent) renderNoteProse(target, target.textContent);
+    });
+});
+</script>

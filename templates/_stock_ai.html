@@ -32,7 +32,7 @@
                 <span class="note-index">首轮分析</span>
                 <strong class="note-title" id="ai-stream-title">{% if ai_mode == 'next_day' %}盘后 · 明日操作计划{% else %}盘中 · 今日买卖点{% endif %}</strong>
             </summary>
-            <div class="note-prose note-plain" id="ai-stream-result">{{ ai_analysis or '' }}</div>
+            <div class="note-prose note-plain" id="ai-stream-result" data-note-markdown>{{ ai_analysis or '' }}</div>
             <p class="note-status{% if ai_error %} is-error{% endif %}" id="ai-progress-msg" role="status"{% if not ai_error and not ai_analysis %} hidden{% endif %}>{{ ai_error or ('展开「分析设置」重新分析后，可继续追问。' if ai_analysis else '') }}</p>
         </details>
         <div id="ai-chat-area" hidden>
@@ -61,20 +61,6 @@
 
 <script>
 let _aiSessionId = '';
-
-function renderNoteProse(target, text) {
-    const rich = typeof marked !== 'undefined' && typeof DOMPurify !== 'undefined';
-    target.classList.toggle('note-plain', !rich);
-    if (rich) {
-        const html = marked.parse(text, {breaks: true});
-        target.replaceChildren(DOMPurify.sanitize(html, {
-            USE_PROFILES: {html: true}, RETURN_DOM_FRAGMENT: true, SANITIZE_NAMED_PROPS: true,
-            FORBID_TAGS: ['style'], FORBID_ATTR: ['style'],
-        }));
-    } else {
-        target.textContent = text;
-    }
-}
 
 // 同一帧内的多个 token 只排版一次；关闭流时立即写完最后一段。
 function noteWriter(target) {
@@ -208,8 +194,6 @@ async function sendAiChat() {
 }
 
 document.addEventListener('DOMContentLoaded', () => {
-    const result = document.getElementById('ai-stream-result');
-    if (result.classList.contains('note-plain') && result.textContent) renderNoteProse(result, result.textContent);
     const input = document.getElementById('ai-chat-input');
     input.addEventListener('keydown', e => {
         if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && e.keyCode !== 229) {

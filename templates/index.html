@@ -1,102 +1,71 @@
-<!DOCTYPE html>
-<html lang="zh-CN">
-<head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>8848 Stock Analyzer</title>
-    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css" rel="stylesheet">
-    <style>
-        body { background-color: #f8f9fa; }
-        .price-up { color: #dc3545; font-weight: bold; }
-        .price-down { color: #198754; font-weight: bold; }
-        .price-neutral { color: #6c757d; font-weight: bold; }
-        .main-container { margin-top: 30px; margin-bottom: 40px; }
-        .card-title-small { font-size: 1rem; }
-        @media (min-width: 992px) {
-            .main-container { margin-top: 40px; }
-        }
-        {% if result and not result.error %}{% include '_stock_ai.css' %}{% endif %}
-        /* 行业 tag 过滤 pills */
-        .tag-pills .btn { font-size: 0.75rem; padding: 0.15rem 0.55rem; }
-        /* 行业 badge */
-        .stock-tag-badge { font-size: 0.68rem; padding: 0.15em 0.45em; cursor: pointer; border-radius: 3px; background:#6c757d; color:#fff; }
-        /* tag 输入框：去掉边框，底线样式 */
-        .tag-text-input {
-            border: none;
-            border-bottom: 1px solid #ced4da;
-            border-radius: 0;
-            background: transparent;
-            box-shadow: none !important;
-            font-size: 0.8rem;
-            color: #495057;
-        }
-        .tag-text-input:focus {
-            border-bottom-color: #86b7fe;
-            background: transparent;
-            outline: none;
-        }
-    </style>
-</head>
-<body>
-
-<div class="container-fluid main-container">
+{% extends '_desk_base.html' %}
+{% set nav_key = 'stock' %}
+{% set folio = '01 / EQUITY RESEARCH' %}
+{% set page_title = '个股分析' %}
+{% set page_intro = '查看个股行情、8848 区间和持仓，再把需要核实的问题记进研究笔记。' %}
+{% set use_markdown = result and not result.error %}
+{% block page_css %}
+{% if use_markdown %}{% include '_stock_ai.css' %}{% endif %}
+.stock-tag-badge { display: inline-flex; align-items: center; gap: .25rem; padding: .08rem .35rem; background: var(--wash); color: var(--muted); border: 1px solid var(--line); border-radius: 1rem; font: inherit; font-size: .7rem; white-space: nowrap; }
+.stock-tag-badge::before { content: ""; width: .42rem; height: .42rem; border-radius: 50%; background: var(--tag-color, #84958f); }
+#common-stocks-tbody tr { cursor: pointer; }
+#common-stocks-tbody .signal-cell { min-width: 6rem; }
+#holdings-editor-body { overflow-x: auto; }
+#holdings-editor-body table { min-width: 34rem; }
+.portfolio-tools { padding: 1rem var(--bs-card-spacer-x) 0; }
+.portfolio-totals { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: .55rem 1rem; margin: 0 0 .85rem; padding: .65rem .8rem; background: var(--wash); border-radius: 8px; font-size: .88rem; font-variant-numeric: tabular-nums; }
+.portfolio-totals dt { color: var(--muted); font-size: .75rem; font-weight: 500; }
+.portfolio-totals dd { margin: .12rem 0 0; }
+{% endblock %}
+{% block page_meta %}{% if use_markdown %}<a class="btn btn-outline-primary btn-sm" href="#stock-ai-note">阅读个股研究笔记 ↓</a>{% endif %}{% endblock %}
+{% block content %}
     <div class="row g-3">
         <!-- 左侧：单股查询 + 当前结果 + 最近5日 -->
         <div class="col-12 col-lg-7">
-            <div class="card shadow-sm mb-3">
-                <div class="card-header bg-primary text-white d-flex justify-content-between align-items-center">
-                    <h3 class="mb-0">8848 Strategy Analyzer</h3>
-                    <div class="d-flex gap-2">
-                        <a href="/review" class="btn btn-sm btn-light text-primary fw-semibold">📋 交易复盘</a>
-                        <a href="/sector" class="btn btn-sm btn-light text-primary fw-semibold">🔄 板块轮动</a>
-                    </div>
-                </div>
+            <div class="card mb-3">
+                <div class="card-header"><h2>行情查询</h2></div>
                 <div class="card-body">
                     <form id="analyze-form" action="/analyze" method="post">
-                        <div class="mb-3">
-                            <label for="stock_code" class="form-label">Stock Code (e.g., 600519 or 000001)</label>
+                        <label for="stock_code" class="form-label small fw-semibold">股票代码</label>
+                        <div class="desk-search">
                             <input type="text" class="form-control" id="stock_code" name="stock_code"
-                                   placeholder="Enter Stock Code" required value="{{ last_code }}">
+                                   placeholder="如 600519 或 000001" required value="{{ last_code }}">
+                            <button id="analyze-btn" type="submit" class="btn btn-primary">查询个股</button>
                         </div>
-                        <button id="analyze-btn" type="submit" class="btn btn-primary w-100 mb-2">Analyze</button>
                     </form>
-                    <p class="text-muted small mb-0">
-                        支持 A 股代码（如 600519、000001），实时计算当日均价及 8848 上下轨。
-                    </p>
                 </div>
             </div>
 
             {% if result %}
                 {% if result.error %}
                     <div class="alert alert-danger" role="alert">
-                        Error: {{ result.error }}
+                        查询失败：{{ result.error }}
                     </div>
                 {% else %}
-                    <div class="card shadow-sm mb-3">
-                        <div class="card-header bg-light d-flex justify-content-between align-items-center">
-                            <h5 class="mb-0">{{ result.name }} ({{ result.code }})</h5>
-                            <span class="badge bg-{{ result.advice_class }} fs-6">{{ result.signal }}</span>
+                    <div class="card desk-quote mb-3">
+                        <div class="card-header d-flex justify-content-between align-items-center">
+                            <h2>{{ result.name }}<span class="desk-stock-code">{{ result.code }}</span></h2>
+                            <span class="badge bg-{{ result.advice_class }}{% if result.advice_class in ('warning','info') %} text-dark{% endif %}">{{ result.signal }}</span>
                         </div>
                         <div class="card-body">
                             <!-- Basic Price Info -->
-                            <div class="row text-center mb-3">
-                                <div class="col-3">
-                                    <small class="text-muted">Current</small>
-                                    <h2 class="price-neutral mb-0">{{ result.current_price }}</h2>
+                            <div class="desk-metrics">
+                                <div>
+                                    <small class="text-muted">现价</small>
+                                    <strong>{{ result.current_price }}</strong>
                                 </div>
-                                <div class="col-3">
-                                    <small class="text-muted">Avg (VWAP)</small>
-                                    <h4 class="text-secondary mb-0">{{ result.avg_price }}</h4>
+                                <div>
+                                    <small class="text-muted">日内均价</small>
+                                    <strong>{{ result.avg_price }}</strong>
                                 </div>
-                                <div class="col-3">
-                                    <small class="text-muted">Day Range</small>
-                                    <div>H: {{ result.high }}</div>
-                                    <div>L: {{ result.low }}</div>
+                                <div>
+                                    <small class="text-muted">日内高 / 低</small>
+                                    <strong>{{ result.high }}</strong> / {{ result.low }}
                                 </div>
                                 {% if result.cost_price > 0 %}
                                 {% set pnl_pct = ((result.current_price - result.cost_price) / result.cost_price * 100) | round(2) %}
                                 {% set pnl_abs = (result.current_price - result.cost_price) | round(4) %}
-                                <div class="col-3">
+                                <div>
                                     <small class="text-muted">浮盈/亏</small>
                                     <div class="fw-bold fs-6 {{ 'price-up' if pnl_pct >= 0 else 'price-down' }}">
                                         {{ '+' if pnl_pct >= 0 else '' }}{{ pnl_pct }}%
@@ -110,7 +79,7 @@
                             {% if result.val_anchor and not result.val_anchor.get('error') %}
                             {% set va = result.val_anchor %}
                             <div class="mb-3">
-                                <h6 class="border-bottom pb-1 mb-2">估值锚（{{ va.metric }} · {{ va.window_label }}）
+                                <h6 class="desk-subhead border-bottom pb-1 mb-2">估值锚（{{ va.metric }} · {{ va.window_label }}）
                                     <small class="text-muted fw-normal ms-1" style="font-size:0.72rem;">{{ va.samples }}个交易日样本</small>
                                 </h6>
                                 <div class="d-flex justify-content-between align-items-center mb-1" style="font-size:0.85rem;">
@@ -180,7 +149,7 @@
                             {% if result.earnings_valuation %}
                             {% set ev = result.earnings_valuation %}
                             <div class="mb-3">
-                                <h6 class="border-bottom pb-1 mb-2">盈利校正估值
+                                <h6 class="desk-subhead border-bottom pb-1 mb-2">盈利校正估值
                                     <small class="text-muted fw-normal ms-1" style="font-size:0.72rem;">
                                         {{ ev.report_date }} 报告期{% if ev.ann_date %} · {{ ev.ann_date }} 公告{% endif %}
                                     </small>
@@ -232,7 +201,7 @@
                             </div>
                             {% else %}
                             <div class="text-center text-muted py-2 mb-2" style="font-size:0.8rem;">
-                                📈 分时图：交易时段每3分钟更新，暂无数据
+                                分时图：交易时段每3分钟更新，暂无数据
                             </div>
                             {% endif %}
 
@@ -240,7 +209,7 @@
                             {% set all_rousu = (result.rousu_daily or []) + (result.rousu_intraday or []) %}
                             {% if all_rousu %}
                             <div class="mb-3">
-                                <h6 class="border-bottom pb-1 mb-2">🕯️ 揉搓线信号
+                                <h6 class="desk-subhead border-bottom pb-1 mb-2">揉搓线信号
                                     <small class="text-muted fw-normal ms-1" style="font-size:0.72rem;">规则引擎 · 无需AI</small>
                                 </h6>
                                 {% for r in all_rousu %}
@@ -265,14 +234,14 @@
                             {% endif %}
 
                             <!-- 8848 Intraday Levels -->
-                            <h6 class="border-bottom pb-2 mb-2">Intraday T+0 (8848)</h6>
+                            <h6 class="desk-subhead border-bottom pb-2 mb-2">8848 日内区间</h6>
                             <ul class="list-group list-group-flush mb-3">
                                 <li class="list-group-item d-flex justify-content-between align-items-center bg-danger-subtle">
-                                    <span>Resistance (Avg / 0.988)</span>
+                                    <span>上轨压力 · 均价 ÷ 0.98848</span>
                                     <span class="fs-5 price-up">{{ result.upper_line }}</span>
                                 </li>
                                 <li class="list-group-item d-flex justify-content-between align-items-center bg-success-subtle">
-                                    <span>Support (Avg * 0.988)</span>
+                                    <span>下轨支撑 · 均价 × 0.98848</span>
                                     <span class="fs-5 price-down">{{ result.lower_line }}</span>
                                 </li>
                                 {% if result.atr %}
@@ -311,7 +280,7 @@
                             </ul>
 
                             <!-- Strategy / Fibonacci Levels -->
-                            <h6 class="border-bottom pb-2 mb-2">斐波那契支撑位（观望模式）</h6>
+                            <h6 class="desk-subhead border-bottom pb-2 mb-2">斐波那契支撑位（观望模式）</h6>
                             {% if result.stage_params_set %}
                             <div class="row g-2 mb-3">
                                 <div class="col-4">
@@ -345,7 +314,7 @@
                             
                             <!-- BOLL 布林带 -->
                             {% if result.boll %}
-                            <h6 class="border-bottom pb-2 mb-2">BOLL 布林带（20日，2σ）</h6>
+                            <h6 class="desk-subhead border-bottom pb-2 mb-2">BOLL 布林带（20日，2σ）</h6>
                             {% if result.boll.indicator_note %}
                             <p class="text-muted mb-2" style="font-size:0.75rem;">{{ result.boll.indicator_note }}</p>
                             {% endif %}
@@ -388,7 +357,7 @@
                             <!-- 箱体震荡检测 -->
                             {% if result.box and not result.box.error %}
                             {% set box = result.box %}
-                            <h6 class="border-bottom pb-2 mb-2">箱体震荡检测（多窗口 20/30/40/60 日）</h6>
+                            <h6 class="desk-subhead border-bottom pb-2 mb-2">箱体震荡检测（多窗口 20/30/40/60 日）</h6>
                             {% if box.level_method %}
                             <p class="text-muted mb-2" style="font-size:0.75rem;">
                                 箱顶/箱底：摆动高/低点聚类后取中位数（±2% 容差），孤立尖刺自动降权
@@ -444,14 +413,14 @@
                             </div>
                             {% endif %}
                             {% elif result.box and result.box.error %}
-                            <h6 class="border-bottom pb-2 mb-2">箱体震荡检测</h6>
+                            <h6 class="desk-subhead border-bottom pb-2 mb-2">箱体震荡检测</h6>
                             <p class="text-muted mb-3" style="font-size:0.75rem;">{{ result.box.error }}</p>
                             {% endif %}
 
                             <!-- MACD 指标 -->
                             {% if result.macd %}
                             {% set macd = result.macd %}
-                            <h6 class="border-bottom pb-2 mb-2">MACD（12,26,9）</h6>
+                            <h6 class="desk-subhead border-bottom pb-2 mb-2">MACD（12,26,9）</h6>
                             {% if macd.indicator_note %}
                             <p class="text-muted mb-2" style="font-size:0.75rem;">{{ macd.indicator_note }}</p>
                             {% endif %}
@@ -632,7 +601,7 @@
 
                                     {# ── 建议值参考区（点击填入，不自动提交）── #}
                                     {% if result.n20_high or result.n60_high %}
-                                    <div class="mb-2 p-2 rounded" style="background:#f0f4ff;">
+                                    <div class="desk-inset mb-2 p-2">
                                         <div class="d-flex align-items-center mb-1">
                                             <small class="text-muted me-2">📊 区间参考（点击填入，需手动保存）</small>
                                         </div>
@@ -750,10 +719,14 @@
                     {% include '_stock_ai.html' %}
                 {% endif %}
             {% endif %}
+            {% if not result or result.error %}
+                {% include '_market_trend.html' %}
+                {% include '_query_history.html' %}
+            {% endif %}
 
             {# 最近 5 个交易日峰值/低值区域，占位，后端提供 history_results 后生效 #}
             {% if history_results %}
-                <div class="card shadow-sm">
+                <div class="card">
                     <div class="card-header bg-white">
                         <h6 class="mb-0">最近 5 个交易日 8848 区间</h6>
                     </div>
@@ -804,9 +777,9 @@
 
             {# 个股综合图：K线 + 均线 + 8848通道 + MACD副图 #}
             {% if stock_volume %}
-            <div class="card shadow-sm mt-3">
+            <div class="card mt-3">
                 <div class="card-header bg-white d-flex justify-content-between align-items-center">
-                    <h6 class="mb-0">📊 个股K线（近20日）</h6>
+                    <h6 class="mb-0">个股 K 线（近20日）</h6>
                     <small class="text-muted">K线 · MA5/10/20 · 8848通道 · MACD</small>
                 </div>
                 <div class="card-body p-2">
@@ -819,44 +792,27 @@
         <!-- 右侧：常用股票 + 历史查询记录 -->
         <div class="col-12 col-lg-5">
 
-            {# 三大指数走势对比图 #}
-            {% if index_trend %}
-            <div class="card shadow-sm mb-3">
-                <div class="card-header bg-white d-flex justify-content-between align-items-center">
-                    <h6 class="mb-0">🏛️ 大盘走势（近20日）</h6>
-                    <small class="text-muted">相对首日涨跌幅对比</small>
-                </div>
-                <div class="card-body p-2">
-                    <div id="index-trend-chart" style="width:100%;height:180px;"></div>
-                </div>
-            </div>
-            {% else %}
-            <div class="card shadow-sm mb-3">
-                <div class="card-body py-2 text-center text-muted small">
-                    🏛️ 大盘走势：请先运行 <code>fetch_history.py</code> 拉取指数数据
-                </div>
-            </div>
-            {% endif %}
+            {% if result and not result.error %}{% include '_market_trend.html' %}{% endif %}
 
             {# 持仓概览 card #}
-            <div class="card shadow-sm mb-3" id="portfolio-overview-card">
+            <div class="card mb-3" id="portfolio-overview-card">
                 <div class="card-header bg-white d-flex justify-content-between align-items-center">
-                    <span class="card-title-small fw-semibold">持仓概览</span>
+                    <h2>持仓概览</h2>
                     <div class="d-flex gap-2">
-                        <button type="button" class="btn btn-outline-secondary btn-sm py-0" onclick="openHoldingsEditor()" style="font-size:0.75rem;">批量编辑</button>
-                        <button type="button" class="btn btn-link btn-sm p-0 text-muted" onclick="loadPortfolioOverview()" title="刷新">↺</button>
+                        <button type="button" class="btn btn-outline-secondary btn-sm" onclick="openHoldingsEditor()">批量编辑</button>
+                        <button type="button" class="btn btn-link btn-sm text-muted" onclick="loadPortfolioOverview()" title="刷新" aria-label="刷新持仓概览">↺</button>
                     </div>
                 </div>
-                <div class="px-2 pt-2">
+                <div class="portfolio-tools">
                     <div class="input-group input-group-sm">
                         <span class="input-group-text">可用现金</span>
-                        <input type="number" class="form-control" id="available-cash-input"
+                        <input type="number" class="form-control" id="available-cash-input" aria-label="可用现金"
                                min="0" step="0.01" placeholder="0.00">
                         <button class="btn btn-outline-primary" type="button" onclick="saveAvailableCash()">保存</button>
                     </div>
                     <div class="form-text" id="available-cash-feedback">用于判断计划是否具备买入或补仓能力</div>
                 </div>
-                <div class="card-body p-2" id="portfolio-overview-body">
+                <div class="card-body" id="portfolio-overview-body">
                     <div class="text-center text-muted small py-2">加载中…</div>
                 </div>
             </div>
@@ -871,9 +827,9 @@
                 <input type="hidden" id="tag-form-tag"  name="tag"  value="">
             </form>
 
-            <div class="card shadow-sm mb-3">
+            <div class="card mb-3">
                 <div class="card-header bg-white d-flex justify-content-between align-items-center">
-                    <span class="card-title-small fw-semibold">常用股票</span>
+                    <h2>自选股列表</h2>
                     <small id="watchlist-update-status" class="text-muted"></small>
                 </div>
                 <div class="card-body">
@@ -881,10 +837,10 @@
                         {# 行业过滤 pills #}
                         {% set all_tags = common_stocks | map(attribute='tag') | select | list | unique | list %}
                         {% if all_tags %}
-                        <div class="tag-pills d-flex flex-wrap gap-1 mb-2" id="tag-filter-pills">
-                            <button type="button" class="btn btn-secondary btn-sm active" onclick="filterByTag('')" id="pill-all">全部</button>
+                        <div class="desk-filter-list mb-2" role="group" aria-label="按行业筛选" id="tag-filter-pills">
+                            <button type="button" class="btn btn-sm active" data-tag="" aria-pressed="true" onclick="filterByTag('')">全部</button>
                             {% for t in all_tags %}
-                            <button type="button" class="btn btn-outline-secondary btn-sm" onclick="filterByTag('{{ t }}')" id="pill-{{ t }}">{{ t }}</button>
+                            <button type="button" class="btn btn-sm" data-tag="{{ t }}" aria-pressed="false" onclick="filterByTag(this.dataset.tag)">{{ t }}</button>
                             {% endfor %}
                         </div>
                         {% endif %}
@@ -902,28 +858,26 @@
                                 <tbody id="common-stocks-tbody">
                                 {% for s in common_stocks %}
                                     <tr data-tag="{{ s.tag }}" data-code="{{ s.code }}"
-                                        onclick="requery('{{ s.code }}')"
-                                        style="cursor:pointer;">
+                                        onclick="requery('{{ s.code }}')">
                                         <td onclick="event.stopPropagation()">
                                             <div class="form-check form-switch mb-0">
-                                                <input class="form-check-input common-watch-toggle" title="盯盘开关同步切换独立55线收线提醒，不会自动创建交易计划" type="checkbox"
+                                                <input class="form-check-input common-watch-toggle" aria-label="{{ s.name or s.code }} 盯盘" title="盯盘开关同步切换独立55线收线提醒，不会自动创建交易计划" type="checkbox"
                                                        data-code="{{ s.code }}" {% if s.watch_enabled %}checked{% endif %}
                                                        onchange="toggleWatch(this)">
                                             </div>
                                         </td>
-                                        <td>{{ s.code }}</td>
+                                        <td><button type="button" class="btn btn-link btn-sm p-0 text-nowrap" onclick="event.stopPropagation(); requery('{{ s.code }}')" aria-label="查询 {{ s.code }}">{{ s.code }}</button></td>
                                         <td>
                                             <span id="watchlist-name-{{ s.code }}">{{ s.name or "—" }}</span>
                                             {% if s.tag %}
-                                            <span class="stock-tag-badge ms-1"
+                                            <button type="button" class="stock-tag-badge ms-1"
                                                   data-tag-name="{{ s.tag }}"
-                                                  onclick="event.stopPropagation(); openTagModal('{{ s.code }}', '{{ s.tag }}')"
-                                                  title="点击修改行业">{{ s.tag }}</span>
+                                                  onclick="event.stopPropagation(); openTagModal('{{ s.code }}', this.dataset.tagName)"
+                                                  title="点击修改行业">{{ s.tag }}</button>
                                             {% else %}
-                                            <span class="stock-tag-badge ms-1"
-                                                  style="background:#adb5bd;"
+                                            <button type="button" class="stock-tag-badge ms-1"
                                                   onclick="event.stopPropagation(); openTagModal('{{ s.code }}', '')"
-                                                  title="点击设置行业">+行业</span>
+                                                  title="点击设置行业">+行业</button>
                                             {% endif %}
                                         </td>
                                         <td class="signal-cell" id="signal-{{ s.code }}">
@@ -932,7 +886,7 @@
                                         <td>
                                             <button type="button"
                                                     class="btn btn-link btn-sm text-danger p-0"
-                                                    onclick="event.stopPropagation(); removeStock('{{ s.code }}')">✕</button>
+                                                    aria-label="移除 {{ s.name or s.code }}" onclick="event.stopPropagation(); removeStock('{{ s.code }}')">✕</button>
                                         </td>
                                     </tr>
                                 {% endfor %}
@@ -948,15 +902,15 @@
                             <a href="/batch" class="btn btn-outline-secondary btn-sm">查看详情</a>
                         </div>
                     {% else %}
-                        <p class="text-muted small mb-2">暂无常用股票。</p>
+                        <p class="text-muted small mb-2">暂无自选股，可在下方添加。</p>
                     {% endif %}
 
                     {# 新增股票输入区 #}
                     <div class="mt-2">
                         <div class="input-group input-group-sm mb-1">
-                            <input type="text" id="add-stock-input" class="form-control"
+                            <input type="text" id="add-stock-input" aria-label="新增股票代码" class="form-control"
                                    placeholder="输入代码，如 000001">
-                            <input type="text" id="add-stock-tag" class="form-control tag-text-input"
+                            <input type="text" id="add-stock-tag" aria-label="行业（选填）" class="form-control tag-text-input"
                                    placeholder="行业（可选）" list="tag-datalist" style="max-width:100px;">
                             <datalist id="tag-datalist">
                                 {% set _default_tags = ['白酒','银行','科技','新能源','消费','医药','券商','地产'] %}
@@ -965,7 +919,7 @@
                                 <option value="{{ t }}">
                                 {% endfor %}
                             </datalist>
-                            <button type="button" class="btn btn-outline-success"
+                            <button type="button" class="btn btn-outline-primary"
                                     onclick="addStock()">添加</button>
                         </div>
                     </div>
@@ -973,13 +927,13 @@
             </div>
 
 
-            <div class="card shadow-sm mb-3">
+            <div class="card mb-3">
                 <div class="card-header bg-white">
-                    <span class="card-title-small fw-semibold">AI 模型</span>
+                    <span class="desk-card-title fw-semibold">AI 模型</span>
                 </div>
                 <div class="card-body py-2">
                     <form action="/update_ai_provider" method="post" class="d-flex gap-2 align-items-center">
-                        <select name="provider" class="form-select form-select-sm" onchange="this.form.submit()">
+                        <select name="provider" class="form-select form-select-sm" aria-label="AI 模型" onchange="this.form.submit()">
                             <option value="claude"  {% if ai_provider == 'claude'  %}selected{% endif %}>Claude</option>
                             <option value="openai"  {% if ai_provider == 'openai'  %}selected{% endif %}>OpenAI</option>
                             <option value="gemini"  {% if ai_provider == 'gemini'  %}selected{% endif %}>Gemini</option>
@@ -988,39 +942,12 @@
                 </div>
             </div>
 
-            <div class="card shadow-sm">
-                <div class="card-header bg-white d-flex justify-content-between align-items-center">
-                    <span class="card-title-small fw-semibold">历史查询记录</span>
-                    <form action="/clear_history" method="post" class="d-inline">
-                        <button type="submit" class="btn btn-link btn-sm text-danger p-0">清空</button>
-                    </form>
-                </div>
-                <div class="card-body">
-                    <ul class="list-group small">
-                        {% if query_history %}
-                            {% for item in query_history %}
-                            <li class="list-group-item d-flex justify-content-between align-items-center">
-                                <div class="me-2">
-                                    <div class="fw-semibold">
-                                        {% if item.name %}{{ item.name }} ({{ item.code }}){% else %}{{ item.code }}{% endif %}
-                                    </div>
-                                    <div class="text-muted small">{{ item.queried_at }}</div>
-                                </div>
-                                <button type="button" class="btn btn-outline-primary btn-sm"
-                                        onclick="requery('{{ item.code }}')">再次查询</button>
-                            </li>
-                            {% endfor %}
-                        {% else %}
-                            <li class="list-group-item text-muted text-center">暂无历史记录</li>
-                        {% endif %}
-                    </ul>
-                    <p class="text-muted small mt-2 mb-0">最多保留最近 50 条。</p>
-                </div>
-            </div>
+            {% if result and not result.error %}{% include '_query_history.html' %}{% endif %}
         </div>
     </div>
-</div>
+{% endblock %}
 
+{% block overlays %}
 <!-- 行业 tag 编辑 Modal -->
 <div class="modal fade" id="tagModal" tabindex="-1" aria-labelledby="tagModalLabel" aria-hidden="true">
     <div class="modal-dialog modal-sm modal-dialog-centered">
@@ -1061,11 +988,9 @@
     </div>
 </div>
 
-<script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/js/bootstrap.bundle.min.js"></script>
-{% if result and not result.error %}
-<script defer src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
-<script defer src="https://cdn.jsdelivr.net/npm/dompurify@3.5.0/dist/purify.min.js" integrity="sha384-DOUwTXbuiiQxlONuue5N42674XXDfjIJ/LTPtJMZ2ZV1Ir4NRQ3OnM/yM505YQAc" crossorigin="anonymous"></script>
-{% endif %}
+{% endblock %}
+
+{% block scripts %}
 <script src="https://cdn.jsdelivr.net/npm/echarts@5/dist/echarts.min.js"></script>
 <script>
     // 全局函数：将建议值填入阶段高低点输入框（onclick 需要全局作用域）
@@ -1097,7 +1022,7 @@
     }
     function applyTagColors() {
         document.querySelectorAll('.stock-tag-badge[data-tag-name]').forEach(el => {
-            el.style.background = _tagColor(el.dataset.tagName);
+            el.style.setProperty('--tag-color', _tagColor(el.dataset.tagName));
         });
     }
 
@@ -1150,23 +1075,17 @@
     }
 
     // 行业 tag 过滤
-    let _activeTag = '';
     function filterByTag(tag) {
-        _activeTag = tag;
         const rows = document.querySelectorAll('#common-stocks-tbody tr');
         rows.forEach(tr => {
             const rowTag = tr.dataset.tag || '';
             tr.style.display = (!tag || rowTag === tag) ? '' : 'none';
         });
         document.querySelectorAll('#tag-filter-pills .btn').forEach(btn => {
-            btn.classList.remove('active', 'btn-secondary');
-            btn.classList.add('btn-outline-secondary');
+            const selected = btn.dataset.tag === tag;
+            btn.classList.toggle('active', selected);
+            btn.setAttribute('aria-pressed', String(selected));
         });
-        const activePill = document.getElementById(tag ? 'pill-' + tag : 'pill-all');
-        if (activePill) {
-            activePill.classList.remove('btn-outline-secondary');
-            activePill.classList.add('btn-secondary', 'active');
-        }
     }
 
     // tag 编辑 modal
@@ -1190,7 +1109,7 @@
     document.addEventListener('DOMContentLoaded', function () {
         // 初始化所有 Bootstrap tooltip
         document.querySelectorAll('[data-bs-toggle="tooltip"]').forEach(el => {
-            new bootstrap.Tooltip(el, { trigger: 'hover' });
+            if (window.bootstrap) new bootstrap.Tooltip(el, {trigger: 'hover focus'});
         });
         // 应用 tag 颜色
         applyTagColors();
@@ -1201,7 +1120,7 @@
                 if (analyzeBtn.disabled) return;
                 analyzeBtn.disabled = true;
                 analyzeBtn.innerHTML =
-                    '<span class=”spinner-border spinner-border-sm me-1” role=”status” aria-hidden=”true”></span>' +
+                    '<span class="spinner-border spinner-border-sm me-1" role="status" aria-hidden="true"></span>' +
                     '分析中...';
             });
         }
@@ -1213,11 +1132,15 @@
                 if (batchBtn.disabled) return;
                 batchBtn.disabled = true;
                 batchBtn.innerHTML =
-                    '<span class=”spinner-border spinner-border-sm me-1” role=”status” aria-hidden=”true”></span>' +
+                    '<span class="spinner-border spinner-border-sm me-1" role="status" aria-hidden="true"></span>' +
                     '刷新信号中...';
             });
         }
 
+        const theme = getComputedStyle(document.documentElement);
+        const chartInk = theme.getPropertyValue('--ink').trim();
+        const chartMuted = theme.getPropertyValue('--muted').trim();
+        const chartLine = theme.getPropertyValue('--line').trim();
         // ── 分时图 / K线图 Tab 切换 ──────────────────────────────────────────
         (function () {
             const chartDom  = document.getElementById('intraday-chart');
@@ -1251,13 +1174,12 @@
                             return `${t}<br/>` + lines.join('<br/>');
                         }
                     },
-                    xAxis: { type: 'category', data: times, axisLabel: { fontSize: 10, interval: 'auto' }, axisLine: { lineStyle: { color: '#ccc' } } },
-                    yAxis: { type: 'value', scale: true, axisLabel: { fontSize: 10 }, splitLine: { lineStyle: { color: '#333' } } },
+                    xAxis: { type: 'category', data: times, axisLabel: { color: chartMuted, hideOverlap: true, fontSize: 10, interval: 'auto' }, axisLine: { lineStyle: { color: chartLine } } },
+                    yAxis: { type: 'value', scale: true, axisLabel: { color: chartMuted, hideOverlap: true, fontSize: 10 }, splitLine: { lineStyle: { color: chartLine } } },
                     series: [
-                        { name: '价格', type: 'line', data: prices, symbol: 'none', lineStyle: { color: '#ffffff', width: 1.5 }, itemStyle: { color: '#ffffff' } },
-                        { name: '均价', type: 'line', data: avgs,   symbol: 'none', lineStyle: { color: '#f5c518', width: 1.5 }, itemStyle: { color: '#f5c518' } }
-                    ],
-                    backgroundColor: '#1a1a2e'
+                        { name: '价格', type: 'line', data: prices, symbol: 'none', lineStyle: { color: chartInk, width: 1.5 }, itemStyle: { color: chartInk } },
+                        { name: '均价', type: 'line', data: avgs,   symbol: 'none', lineStyle: { color: '#a56e13', width: 1.5 }, itemStyle: { color: '#a56e13' } }
+                    ]
                 };
             }
 
@@ -1280,8 +1202,8 @@
                                 `高: <b>${h}</b>  低: <b>${l}</b>`;
                         }
                     },
-                    xAxis: { type: 'category', data: times, axisLabel: { fontSize: 10, interval: 'auto' }, axisLine: { lineStyle: { color: '#ccc' } } },
-                    yAxis: { type: 'value', scale: true, axisLabel: { fontSize: 10 }, splitLine: { lineStyle: { color: '#333' } } },
+                    xAxis: { type: 'category', data: times, axisLabel: { color: chartMuted, hideOverlap: true, fontSize: 10, interval: 'auto' }, axisLine: { lineStyle: { color: chartLine } } },
+                    yAxis: { type: 'value', scale: true, axisLabel: { color: chartMuted, hideOverlap: true, fontSize: 10 }, splitLine: { lineStyle: { color: chartLine } } },
                     series: [{
                         name: label,
                         type: 'candlestick',
@@ -1290,8 +1212,7 @@
                             color: '#ef5350', color0: '#43a047',
                             borderColor: '#ef5350', borderColor0: '#43a047',
                         }
-                    }],
-                    backgroundColor: '#1a1a2e'
+                    }]
                 };
             }
 
@@ -1309,7 +1230,7 @@
                             return `${p.axisValue}<br/><span style="color:${p.color}">●</span> 成交量：<b>${(p.value / 10000).toFixed(1)}万股</b> <span style="color:${p.color}">${lbl}</span>`;
                         }
                     },
-                    xAxis: { type: 'category', data: times, axisLabel: { fontSize: 8, interval: 'auto' }, axisLine: { lineStyle: { color: '#ccc' } } },
+                    xAxis: { type: 'category', data: times, axisLabel: { color: chartMuted, hideOverlap: true, fontSize: 10, interval: 'auto' }, axisLine: { lineStyle: { color: chartLine } } },
                     yAxis: { type: 'value', axisLabel: { show: false }, splitLine: { show: false } },
                     series: [{ type: 'bar', data: vols.map((v, i) => ({ value: v, itemStyle: { color: colors[i] } })), barMaxWidth: 10 }]
                 };
@@ -1378,13 +1299,13 @@
                 xAxis: {
                     type: 'category',
                     data: dates,
-                    axisLabel: { fontSize: 9, rotate: 45, interval: 'auto', formatter: val => val.slice(5) },
-                    axisLine: { lineStyle: { color: '#ccc' } }
+                    axisLabel: { color: chartMuted, hideOverlap: true, fontSize: 10, rotate: 45, interval: 'auto', formatter: val => val.slice(5) },
+                    axisLine: { lineStyle: { color: chartLine } }
                 },
                 yAxis: {
                     type: 'value',
-                    axisLabel: { fontSize: 9, formatter: val => val >= 1000 ? (val / 1000).toFixed(1) + 'k' : val },
-                    splitLine: { lineStyle: { color: '#f0f0f0' } }
+                    axisLabel: { color: chartMuted, hideOverlap: true, fontSize: 10, formatter: val => val >= 1000 ? (val / 1000).toFixed(1) + 'k' : val },
+                    splitLine: { lineStyle: { color: chartLine } }
                 },
                 series: [{
                     name: '成交额(亿)',
@@ -1411,7 +1332,7 @@
                         data: legendData,
                         top: 2,
                         itemHeight: 8,
-                        textStyle: { fontSize: 9 }
+                        textStyle: { color: chartMuted, fontSize: 10 }
                     },
                     tooltip: {
                         trigger: 'axis',
@@ -1435,16 +1356,16 @@
                     xAxis: {
                         type: 'category',
                         data: it.dates,
-                        axisLabel: { fontSize: 9, rotate: 45, interval: 'auto', formatter: val => val.slice(5) },
-                        axisLine: { lineStyle: { color: '#ccc' } }
+                        axisLabel: { color: chartMuted, hideOverlap: true, fontSize: 10, rotate: 45, interval: 'auto', formatter: val => val.slice(5) },
+                        axisLine: { lineStyle: { color: chartLine } }
                     },
                     yAxis: {
                         type: 'value',
                         axisLabel: {
-                            fontSize: 9,
+                            color: chartMuted, fontSize: 10,
                             formatter: val => (val >= 0 ? '+' : '') + val.toFixed(1) + '%'
                         },
-                        splitLine: { lineStyle: { color: '#f0f0f0' } },
+                        splitLine: { lineStyle: { color: chartLine } },
                         axisLine: { show: false }
                     },
                     series: [
@@ -1634,36 +1555,36 @@
                         {
                             type: 'category', data: kDates, gridIndex: 0,
                             axisLabel: { show: false },
-                            axisLine: { lineStyle: { color: '#ccc' } },
+                            axisLine: { lineStyle: { color: chartLine } },
                             splitLine: { show: false }
                         },
                         {
                             type: 'category', data: kDates, gridIndex: 1,
                             axisLabel: { show: false },
-                            axisLine: { lineStyle: { color: '#ccc' } },
+                            axisLine: { lineStyle: { color: chartLine } },
                             splitLine: { show: false }
                         },
                         {
                             type: 'category', data: kDates, gridIndex: 2,
-                            axisLabel: { fontSize: 8, rotate: 45, interval: 'auto', formatter: val => val.slice(5) },
-                            axisLine: { lineStyle: { color: '#ccc' } },
+                            axisLabel: { color: chartMuted, hideOverlap: true, fontSize: 10, rotate: 45, interval: 'auto', formatter: val => val.slice(5) },
+                            axisLine: { lineStyle: { color: chartLine } },
                             splitLine: { show: false }
                         },
                     ],
                     yAxis: [
                         {
                             type: 'value', scale: true, gridIndex: 0,
-                            axisLabel: { fontSize: 9 },
-                            splitLine: { lineStyle: { color: '#f0f0f0' } }
+                            axisLabel: { color: chartMuted, hideOverlap: true, fontSize: 10 },
+                            splitLine: { lineStyle: { color: chartLine } }
                         },
                         {
                             type: 'value', scale: true, gridIndex: 1,
-                            axisLabel: { fontSize: 8, formatter: v => v.toFixed(3) },
-                            splitLine: { lineStyle: { color: '#f0f0f0' } }
+                            axisLabel: { color: chartMuted, hideOverlap: true, fontSize: 10, formatter: v => v.toFixed(3) },
+                            splitLine: { lineStyle: { color: chartLine } }
                         },
                         {
                             type: 'value', gridIndex: 2,
-                            axisLabel: { fontSize: 8, formatter: val => val >= 1000 ? (val/1000).toFixed(1)+'k' : val },
+                            axisLabel: { color: chartMuted, hideOverlap: true, fontSize: 10, formatter: val => val >= 1000 ? (val/1000).toFixed(1)+'k' : val },
                             splitLine: { show: false }
                         },
                     ],
@@ -1718,8 +1639,8 @@
                             name: '8848均价',
                             type: 'line', xAxisIndex: 0, yAxisIndex: 0,
                             data: sv.avg_prices, symbol: 'none',
-                            lineStyle: { color: '#f5c518', width: 1.5, opacity: 0.8 },
-                            itemStyle: { color: '#f5c518' },
+                            lineStyle: { color: '#a56e13', width: 1.5, opacity: 0.8 },
+                            itemStyle: { color: '#a56e13' },
                         },
                         {
                             name: '8848下轨',
@@ -1763,6 +1684,17 @@
                 });
             }
         }
+
+        // 栅格在桌面双栏和手机单栏间切换时，只重排图表，不重新取数。
+        if (window.ResizeObserver && window.echarts) {
+            const observer = new ResizeObserver(entries => {
+                for (const {target} of entries) {
+                    const chart = echarts.getInstanceByDom(target);
+                    if (chart && target.clientWidth && target.clientWidth !== chart.getWidth()) chart.resize();
+                }
+            });
+            document.querySelectorAll('#intraday-chart, #intraday-vol-chart, #index-trend-chart, #stock-kline-chart').forEach(el => observer.observe(el));
+        }
     });
 
 function loadPortfolioOverview() {
@@ -1790,18 +1722,13 @@ function loadPortfolioOverview() {
                 const sign = v >= 0 ? '+' : '';
                 return ` <span class="${cls} small${bold ? ' fw-bold' : ''}">${sign}${v.toFixed(0)}</span>`;
             };
-            // 汇总行
-            const mvStr = data.total_market_value != null
-                ? `<span class="fw-semibold">${data.total_market_value.toLocaleString()}</span> <span class="text-muted small">市值</span>` : '';
-            const cashStr = `<span class="fw-semibold">${Number(data.available_cash || 0).toLocaleString()}</span> <span class="text-muted small">现金</span>`;
-            let summaryHtml = `
-                <div class="d-flex flex-wrap gap-2 align-items-center mb-2 px-1" style="font-size:0.82rem;">
-                    <div>${cashStr}</div><div class="vr"></div>
-                    ${mvStr ? `<div>${mvStr}</div><div class="vr"></div>` : ''}
-                    <div><span class="text-muted me-1">累计</span>${fmtPct(data.total_pnl_pct, true)}${fmtAbs(data.total_pnl_abs, true)}</div>
-                    <div class="vr"></div>
-                    <div><span class="text-muted me-1">今日</span>${fmtPct(data.today_avg_pct, true)}${fmtAbs(data.today_pnl_abs, true)}</div>
-                </div>`;
+            const summaryHtml = `
+                <dl class="portfolio-totals">
+                    <div><dt>可用现金</dt><dd>${Number(data.available_cash || 0).toLocaleString()} 元</dd></div>
+                    ${data.total_market_value != null ? `<div><dt>持仓市值</dt><dd>${data.total_market_value.toLocaleString()} 元</dd></div>` : ''}
+                    <div><dt>累计盈亏</dt><dd>${fmtPct(data.total_pnl_pct, true)}${fmtAbs(data.total_pnl_abs, false)}</dd></div>
+                    <div><dt>今日盈亏</dt><dd>${fmtPct(data.today_avg_pct, true)}${fmtAbs(data.today_pnl_abs, false)}</dd></div>
+                </dl>`;
             // 明细表格
             let rows = data.stocks.map(s => {
                 const price = s.current_price !== null
@@ -1972,5 +1899,4 @@ document.addEventListener('DOMContentLoaded', function() {
 </script>
 {% include '_watchlist_signals.html' %}
 {% include '_monitor_center.html' %}
-</body>
-</html>
+{% endblock %}

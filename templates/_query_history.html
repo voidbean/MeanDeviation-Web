@@ -1,0 +1,36 @@
+{% macro history_rows(items) %}
+<ul class="list-group list-group-flush small">
+    {% for item in items %}
+    <li class="list-group-item d-flex justify-content-between align-items-center">
+        <div class="me-2">
+            <strong>{{ item.name or item.code }}</strong>{% if item.name %}<span class="desk-stock-code">{{ item.code }}</span>{% endif %}
+            <div class="text-muted small">{{ item.queried_at }}</div>
+        </div>
+        <button type="button" class="btn btn-outline-primary btn-sm text-nowrap" onclick="requery('{{ item.code }}')">再次查询</button>
+    </li>
+    {% endfor %}
+</ul>
+{% endmacro %}
+<section class="card mb-3">
+    <div class="card-header d-flex justify-content-between align-items-center">
+        <h2>历史查询记录</h2>
+        {% if query_history %}
+        <form action="/clear_history" method="post">
+            <button type="submit" class="btn btn-link btn-sm text-danger p-0">清空</button>
+        </form>
+        {% endif %}
+    </div>
+    {% if query_history %}
+    <div class="card-body">
+        {{ history_rows(query_history[:3]) }}
+        {% if query_history | length > 3 %}
+        <details class="mt-2">
+            <summary class="small">更早的 {{ query_history | length - 3 }} 条查询</summary>
+            {{ history_rows(query_history[3:]) }}
+        </details>
+        {% endif %}
+    </div>
+    {% else %}
+    <div class="desk-empty">查询过的个股会出现在这里。</div>
+    {% endif %}
+</section>

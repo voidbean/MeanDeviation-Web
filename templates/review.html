@@ -1,70 +1,32 @@
-<!DOCTYPE html>
-<html lang="zh-CN">
-<head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>交易复盘 · 8848</title>
-    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css" rel="stylesheet">
-    <style>
-        body { background-color: #f8f9fa; }
-        .main-container { margin-top: 30px; margin-bottom: 40px; }
-        @media (min-width: 992px) { .main-container { margin-top: 40px; } }
-
-        /* 复盘结果 Markdown 渲染样式（单笔 + 阶段共用） */
-        .review-md-content { font-size: 0.875rem; line-height: 1.8; }
-        .review-md-content h1, .review-md-content h2, .review-md-content h3 {
-            font-size: 1rem; font-weight: 700; margin-top: 0.8rem; margin-bottom: 0.3rem;
-        }
-        .review-md-content h4, .review-md-content h5 {
-            font-size: 0.9rem; font-weight: 600; margin-top: 0.6rem; margin-bottom: 0.2rem;
-        }
-        .review-md-content p { margin-bottom: 0.5rem; }
-        .review-md-content ul, .review-md-content ol { padding-left: 1.4rem; margin-bottom: 0.5rem; }
-        .review-md-content li { margin-bottom: 0.2rem; }
-        .review-md-content strong { color: #333; }
-        .review-md-content hr { margin: 0.6rem 0; border-color: #dee2e6; }
-        .review-md-content code { background: #f0f0f0; padding: 0.1em 0.3em; border-radius: 3px; font-size: 0.82rem; }
-        .review-md-content blockquote { border-left: 3px solid #5b4fcf; padding-left: 0.8rem; color: #555; margin: 0.5rem 0; }
-        .review-md-content table { font-size: 0.82rem; width: 100%; border-collapse: collapse; margin-bottom: 0.5rem; }
-        .review-md-content th, .review-md-content td { border: 1px solid #dee2e6; padding: 0.25rem 0.5rem; }
-        .review-md-content th { background: #f0f0f0; }
-
-        /* 小按钮 */
-        .btn-xs { padding: 0.15rem 0.4rem; font-size: 0.75rem; border-radius: 0.2rem; }
-
-        /* 想法行 */
-        .thought-row td { padding-top: 0 !important; padding-bottom: 0.4rem !important; }
-    </style>
-</head>
-<body>
-
-<!-- 导航栏 -->
-<nav class="navbar navbar-expand-lg navbar-dark bg-primary px-3">
-    <a class="navbar-brand fw-bold" href="/">8848</a>
-    <div class="navbar-nav ms-auto">
-        <a class="nav-link" href="/">分析</a>
-        <a class="nav-link active fw-semibold" href="/review">交易复盘</a>
-        <a class="nav-link" href="/sector">板块轮动</a>
-    </div>
-</nav>
-
-<div class="container-fluid main-container">
+{% extends '_desk_base.html' %}
+{% set nav_key = 'review' %}
+{% set folio = '04 / TRADE JOURNAL' %}
+{% set page_title = '交易复盘' %}
+{% set page_intro = '记下当时的判断，再对照单笔记录和阶段复盘检验它。' %}
+{% set use_markdown = true %}
+{% block page_meta %}<div class="desk-meta">交易记录<b>{{ trades | length }} 笔</b></div>{% endblock %}
+{% block page_css %}
+.btn-xs { padding: .22rem .48rem; font-size: .78rem; }
+.thought-row td { padding-top: 0 !important; }
+.desk-trades { min-width: 40rem; }
+{% endblock %}
+{% block content %}
     <div class="row g-3">
 
         <!-- ═══════════════════════════════════════
              左栏：录入表单（col-lg-4）
         ════════════════════════════════════════ -->
         <div class="col-12 col-lg-4">
-            <div class="card shadow-sm">
-                <div class="card-header bg-primary text-white d-flex align-items-center gap-2">
-                    <strong>录入交易记录</strong>
+            <div class="card">
+                <div class="card-header d-flex align-items-center gap-2">
+                    <h2>录入交易记录</h2>
                 </div>
                 <div class="card-body">
                     <form method="post" action="/review/add">
 
                         <!-- 股票代码（带历史查询下拉） -->
                         <div class="mb-3">
-                            <label class="form-label fw-semibold">
+                            <label class="form-label fw-semibold" for="review-code-input">
                                 股票代码 <span class="text-danger">*</span>
                             </label>
                             <div class="input-group">
@@ -105,17 +67,17 @@
 
                         <!-- 操作时间 -->
                         <div class="mb-3">
-                            <label class="form-label fw-semibold">
+                            <label class="form-label fw-semibold" for="review-trade_time">
                                 操作时间 <span class="text-danger">*</span>
                             </label>
-                            <input type="datetime-local" name="trade_time" class="form-control" required>
+                            <input type="datetime-local" id="review-trade_time" name="trade_time" class="form-control" required>
                         </div>
 
                         <!-- 方向 + 情绪 -->
                         <div class="row g-2 mb-3">
                             <div class="col-6">
-                                <label class="form-label fw-semibold">操作方向</label>
-                                <select name="direction" class="form-select">
+                                <label class="form-label fw-semibold" for="review-direction">操作方向</label>
+                                <select id="review-direction" name="direction" class="form-select">
                                     <option value="买入">🟢 买入</option>
                                     <option value="加仓">📈 加仓</option>
                                     <option value="减仓">📉 减仓</option>
@@ -123,8 +85,8 @@
                                 </select>
                             </div>
                             <div class="col-6">
-                                <label class="form-label fw-semibold">情绪状态</label>
-                                <select name="emotion" class="form-select">
+                                <label class="form-label fw-semibold" for="review-emotion">情绪状态</label>
+                                <select id="review-emotion" name="emotion" class="form-select">
                                     <option value="冷静">😌 冷静</option>
                                     <option value="有点冲动">😤 有点冲动</option>
                                     <option value="很纠结">😰 很纠结</option>
@@ -135,17 +97,17 @@
                         <!-- 价格 + 手数 -->
                         <div class="row g-2 mb-3">
                             <div class="col-6">
-                                <label class="form-label fw-semibold">成交价格</label>
+                                <label class="form-label fw-semibold" for="review-price">成交价格</label>
                                 <div class="input-group">
-                                    <input type="number" name="price" class="form-control"
+                                    <input type="number" id="review-price" name="price" class="form-control"
                                            step="0.0001" min="0.0001" placeholder="0.0000" required>
                                     <span class="input-group-text">元</span>
                                 </div>
                             </div>
                             <div class="col-6">
-                                <label class="form-label fw-semibold">手数</label>
+                                <label class="form-label fw-semibold" for="review-volume">手数</label>
                                 <div class="input-group">
-                                    <input type="number" name="volume" class="form-control"
+                                    <input type="number" id="review-volume" name="volume" class="form-control"
                                            min="1" placeholder="1" required>
                                     <span class="input-group-text">手</span>
                                 </div>
@@ -154,8 +116,8 @@
 
                         <!-- 当时的想法 -->
                         <div class="mb-3">
-                            <label class="form-label fw-semibold">当时的想法</label>
-                            <textarea name="thought" class="form-control" rows="3"
+                            <label class="form-label fw-semibold" for="review-thought">当时的想法</label>
+                            <textarea id="review-thought" name="thought" class="form-control" rows="3"
                                       placeholder="为什么做这笔操作？当时看到了什么信号？"></textarea>
                         </div>
 
@@ -174,76 +136,45 @@
 
             <!-- ── 阶段复盘结果卡片（有阶段结果时显示） ── -->
             {% if stage_result %}
-            <div class="card shadow-sm mb-3 border-info" id="stage-result-card">
-                <div class="card-header bg-info bg-opacity-15 d-flex justify-content-between align-items-center">
-                    <span class="fw-bold">📊 阶段复盘结果
+            <div class="card mb-3" id="stage-result-card">
+                <div class="card-header d-flex justify-content-between align-items-center">
+                    <h2>阶段复盘结果
                         <small class="text-muted fw-normal ms-2">
                             {{ stage_start }} ~ {{ stage_end }}，共 {{ stage_count }} 笔
                         </small>
-                    </span>
-                    <div class="d-flex gap-2 align-items-center">
+                    </h2>
+                    <div class="desk-actions">
                         <button class="btn btn-sm btn-outline-primary"
                                 onclick="extractProfile('stage-result-content')">
                             提炼到个人画像
                         </button>
-                        <button class="btn btn-sm btn-outline-secondary"
-                                onclick="document.getElementById('stage-result-card').style.display='none'">
-                            ✕
-                        </button>
+                        <button class="btn-close" aria-label="收起阶段复盘" onclick="document.getElementById('stage-result-card').hidden = true"></button>
                     </div>
                 </div>
                 <div class="card-body">
-                    <div id="stage-result-content" class="review-md-content"></div>
+                    <div id="stage-result-content" class="note-prose note-plain" data-note-markdown>{{ stage_result }}</div>
                 </div>
             </div>
             {% endif %}
 
             <!-- ── 单笔复盘结果卡片（有结果时才显示） ── -->
-            {% if ai_result %}
-            <div class="card shadow-sm mb-3 border-warning" id="review-result-card">
-                <div class="card-header bg-warning bg-opacity-25 d-flex justify-content-between align-items-center">
-                    <span class="fw-bold">🤖 AI 复盘结果</span>
-                    <div class="d-flex gap-2 align-items-center">
-                        <button class="btn btn-sm btn-outline-primary"
-                                onclick="extractProfile('review-result-content')">
-                            提炼到个人画像
-                        </button>
-                        <button class="btn btn-sm btn-outline-secondary"
-                                onclick="document.getElementById('review-result-card').style.display='none'">
-                            ✕
-                        </button>
+            <div class="card mb-3" id="review-result-card"{% if not ai_result %} hidden{% endif %}>
+                <div class="card-header d-flex justify-content-between align-items-center">
+                    <h2>单笔复盘笔记</h2>
+                    <div class="desk-actions">
+                        <button class="btn btn-sm btn-outline-primary" onclick="extractProfile('review-result-content')">提炼到个人画像</button>
+                        <button class="btn-close" aria-label="收起单笔复盘" onclick="document.getElementById('review-result-card').hidden = true"></button>
                     </div>
                 </div>
                 <div class="card-body">
-                    <div id="review-result-content" class="review-md-content"></div>
+                    <div id="review-result-content" class="note-prose note-plain" data-note-markdown>{{ ai_result or '' }}</div>
                 </div>
             </div>
-            {% else %}
-            <!-- 占位卡片（隐藏，供 showStoredReview 复用） -->
-            <div class="card shadow-sm mb-3 border-warning d-none" id="review-result-card">
-                <div class="card-header bg-warning bg-opacity-25 d-flex justify-content-between align-items-center">
-                    <span class="fw-bold">🤖 AI 复盘结果</span>
-                    <div class="d-flex gap-2 align-items-center">
-                        <button class="btn btn-sm btn-outline-primary"
-                                onclick="extractProfile('review-result-content')">
-                            提炼到个人画像
-                        </button>
-                        <button class="btn btn-sm btn-outline-secondary"
-                                onclick="document.getElementById('review-result-card').classList.add('d-none')">
-                            ✕
-                        </button>
-                    </div>
-                </div>
-                <div class="card-body">
-                    <div id="review-result-content" class="review-md-content"></div>
-                </div>
-            </div>
-            {% endif %}
 
             <!-- ── 阶段复盘表单卡片 ── -->
-            <div class="card shadow-sm mb-3">
+            <div class="card mb-3">
                 <div class="card-header d-flex align-items-center gap-2">
-                    <span class="fw-bold">📅 阶段复盘</span>
+                    <h2>阶段复盘</h2>
                     <small class="text-muted">选择时间范围，跨股找规律</small>
                 </div>
                 <div class="card-body">
@@ -252,15 +183,15 @@
                                     this.querySelector('button[type=submit]').textContent='分析中…';">
                         <div class="row g-2 align-items-end">
                             <div class="col-sm-4">
-                                <label class="form-label fw-semibold small mb-1">开始日期</label>
-                                <input type="date" name="start_date" class="form-control form-control-sm" required>
+                                <label class="form-label fw-semibold small mb-1" for="review-start_date">开始日期</label>
+                                <input type="date" id="review-start_date" name="start_date" class="form-control form-control-sm" required>
                             </div>
                             <div class="col-sm-4">
-                                <label class="form-label fw-semibold small mb-1">结束日期</label>
-                                <input type="date" name="end_date" class="form-control form-control-sm" required>
+                                <label class="form-label fw-semibold small mb-1" for="review-end_date">结束日期</label>
+                                <input type="date" id="review-end_date" name="end_date" class="form-control form-control-sm" required>
                             </div>
                             <div class="col-sm-4">
-                                <button type="submit" class="btn btn-info btn-sm w-100 text-white">
+                                <button type="submit" class="btn btn-primary btn-sm w-100">
                                     开始阶段复盘
                                 </button>
                             </div>
@@ -273,20 +204,20 @@
             {% if imported is not none %}
             <div class="alert alert-success alert-dismissible fade show py-2" role="alert">
                 成功导入 {{ imported }} 条记录（已存在的自动跳过）。
-                <button type="button" class="btn-close" data-bs-dismiss="alert"></button>
+                <button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="关闭提示"></button>
             </div>
             {% endif %}
             {% if import_error %}
             <div class="alert alert-danger alert-dismissible fade show py-2" role="alert">
                 导入失败：文件格式不正确，请上传从本系统导出的 JSON 文件。
-                <button type="button" class="btn-close" data-bs-dismiss="alert"></button>
+                <button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="关闭提示"></button>
             </div>
             {% endif %}
 
             <!-- 历史记录列表 -->
-            <div class="card shadow-sm">
+            <div class="card">
                 <div class="card-header d-flex justify-content-between align-items-center">
-                    <span class="fw-bold">交易记录</span>
+                    <h2>交易记录</h2>
                     <div class="d-flex gap-2 align-items-center">
                         <span class="badge bg-secondary">共 {{ trades|length }} 条</span>
                         <a href="/review/export" class="btn btn-xs btn-outline-secondary" title="导出为 JSON">导出</a>
@@ -299,7 +230,7 @@
                 <div class="card-body p-0">
                     {% if trades %}
                     <div class="table-responsive">
-                        <table class="table table-hover table-sm mb-0 align-middle">
+                        <table class="table table-hover table-sm mb-0 align-middle desk-trades">
                             <thead class="table-light">
                                 <tr>
                                     <th style="min-width:120px">时间</th>
@@ -392,8 +323,7 @@
                     </div>
                     {% else %}
                     <div class="text-center py-5 text-muted">
-                        <div style="font-size: 2rem;">📋</div>
-                        <p class="mt-2">还没有交易记录，从左侧开始录入吧</p>
+                        <strong>还没有交易记录</strong><p class="small mb-0 mt-1">在「录入交易记录」中保存第一笔操作。</p>
                     </div>
                     {% endif %}
                 </div>
@@ -401,7 +331,8 @@
 
         </div><!-- /col-lg-8 -->
     </div><!-- /row -->
-</div><!-- /container -->
+{% endblock %}
+{% block scripts %}
 
 <!-- 历史复盘结果数据（JSON 注入，供 JS 读取） -->
 <script id="stored-reviews" type="application/json">
@@ -411,42 +342,12 @@
 }
 </script>
 
-<script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/js/bootstrap.bundle.min.js"></script>
-<script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
 <script>
-    marked.setOptions({ breaks: true });
-
-    // 渲染当次单笔 AI 复盘结果
-    {% if ai_result %}
-    (function() {
-        var content = document.getElementById('review-result-content');
-        var card    = document.getElementById('review-result-card');
-        if (content && typeof marked !== 'undefined') {
-            content.innerHTML = marked.parse({{ ai_result | tojson }});
-        }
-        if (card) {
-            card.classList.remove('d-none');
-            setTimeout(function() {
-                card.scrollIntoView({ behavior: 'smooth', block: 'start' });
-            }, 100);
-        }
-    })();
-    {% endif %}
-
-    // 渲染阶段复盘结果
-    {% if stage_result %}
-    (function() {
-        var content = document.getElementById('stage-result-content');
-        var card    = document.getElementById('stage-result-card');
-        if (content && typeof marked !== 'undefined') {
-            content.innerHTML = marked.parse({{ stage_result | tojson }});
-        }
-        if (card) {
-            setTimeout(function() {
-                card.scrollIntoView({ behavior: 'smooth', block: 'start' });
-            }, 100);
-        }
-    })();
+    {% if stage_result or ai_result %}
+    document.addEventListener('DOMContentLoaded', () => {
+        const card = document.getElementById('{{ "stage-result-card" if stage_result else "review-result-card" }}');
+        card.scrollIntoView({block: 'start'});
+    });
     {% endif %}
 
     // 查看历史复盘结果
@@ -461,12 +362,9 @@
 
         var content = document.getElementById('review-result-content');
         var card    = document.getElementById('review-result-card');
-        if (content && typeof marked !== 'undefined') {
-            content.innerHTML = marked.parse(text);
-        }
+        if (content) renderNoteProse(content, text);
         if (card) {
-            card.classList.remove('d-none');
-            card.style.display = '';
+            card.hidden = false;
             card.scrollIntoView({ behavior: 'smooth', block: 'start' });
         }
     }
@@ -516,24 +414,26 @@
     }
 </script>
 
+{% endblock %}
+{% block overlays %}
 <!-- 编辑 Modal -->
-<div class="modal fade" id="editModal" tabindex="-1" aria-hidden="true">
+<div class="modal fade" id="editModal" tabindex="-1" aria-hidden="true" aria-labelledby="edit-modal-title">
     <div class="modal-dialog">
         <div class="modal-content">
             <div class="modal-header">
-                <h6 class="modal-title fw-bold">编辑交易记录</h6>
-                <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+                <h2 id="edit-modal-title" class="modal-title h5">编辑交易记录</h2>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="关闭编辑窗口"></button>
             </div>
             <form method="post" action="/review/edit">
                 <div class="modal-body">
                     <input type="hidden" name="trade_id" id="edit-trade-id">
                     <div class="mb-3">
-                        <label class="form-label fw-semibold">操作时间</label>
+                        <label class="form-label fw-semibold" for="edit-trade-time">操作时间</label>
                         <input type="datetime-local" name="trade_time" id="edit-trade-time" class="form-control" required>
                     </div>
                     <div class="row g-2 mb-3">
                         <div class="col-6">
-                            <label class="form-label fw-semibold">操作方向</label>
+                            <label class="form-label fw-semibold" for="edit-direction">操作方向</label>
                             <select name="direction" id="edit-direction" class="form-select">
                                 <option value="买入">🟢 买入</option>
                                 <option value="加仓">📈 加仓</option>
@@ -542,7 +442,7 @@
                             </select>
                         </div>
                         <div class="col-6">
-                            <label class="form-label fw-semibold">情绪状态</label>
+                            <label class="form-label fw-semibold" for="edit-emotion">情绪状态</label>
                             <select name="emotion" id="edit-emotion" class="form-select">
                                 <option value="冷静">😌 冷静</option>
                                 <option value="有点冲动">😤 有点冲动</option>
@@ -552,14 +452,14 @@
                     </div>
                     <div class="row g-2 mb-3">
                         <div class="col-6">
-                            <label class="form-label fw-semibold">成交价格</label>
+                            <label class="form-label fw-semibold" for="edit-price">成交价格</label>
                             <div class="input-group">
                                 <input type="number" name="price" id="edit-price" class="form-control" step="0.0001" min="0.0001" required>
                                 <span class="input-group-text">元</span>
                             </div>
                         </div>
                         <div class="col-6">
-                            <label class="form-label fw-semibold">手数</label>
+                            <label class="form-label fw-semibold" for="edit-volume">手数</label>
                             <div class="input-group">
                                 <input type="number" name="volume" id="edit-volume" class="form-control" min="1" required>
                                 <span class="input-group-text">手</span>
@@ -567,7 +467,7 @@
                         </div>
                     </div>
                     <div class="mb-2">
-                        <label class="form-label fw-semibold">当时的想法</label>
+                        <label class="form-label fw-semibold" for="edit-thought">当时的想法</label>
                         <textarea name="thought" id="edit-thought" class="form-control" rows="3"></textarea>
                     </div>
                 </div>
@@ -580,5 +480,4 @@
     </div>
 </div>
 
-</body>
-</html>
+{% endblock %}

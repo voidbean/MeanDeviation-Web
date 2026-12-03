@@ -1,14 +1,9 @@
 /* 个股研究笔记：首轮分析和追问共用正文、页边索引和折叠方式。 */
 .stock-note {
-    --ink: #203535;
-    --muted: #566c69;
-    --accent: #176860;
-    --line: #d8e3df;
-    --wash: #f2f7f5;
     --pad: clamp(1rem, 2.4vw, 2rem);
     --rail: 5.25rem;
     margin: 0 0 1rem; min-width: 0; color: var(--ink); background: #fff;
-    border: 1px solid #d2dfdb; border-radius: 14px; box-shadow: 0 3px 14px #1c41360b;
+    border: 1px solid var(--edge); border-radius: var(--desk-radius); box-shadow: var(--paper-shadow);
 }
 .stock-note [hidden] { display: none !important; }
 .stock-note .note-head {
@@ -16,7 +11,7 @@
     padding: 1.4rem var(--pad) 1.15rem; border-bottom: 1px solid var(--line);
 }
 .stock-note .note-kicker, .stock-note .note-symbol span, .stock-note .note-index {
-    font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-variant-numeric: tabular-nums;
+    font-family: var(--mono); font-variant-numeric: tabular-nums;
 }
 .stock-note .note-kicker { display: flex; gap: .55rem; align-items: center; color: var(--accent); font-size: .67rem; font-weight: 650; letter-spacing: .11em; }
 .stock-note .note-kicker::before { content: ""; width: 1.15rem; height: .5rem; border-block: 2px solid; transform: skew(-22deg); }
@@ -63,27 +58,6 @@
 .stock-note .note-prose, .stock-note .note-status { margin: .72rem 0 0 var(--rail); }
 .stock-note .note-status { color: var(--muted); font-size: .87rem; }
 .stock-note .note-status.is-error { color: #993e30; }
-.stock-note .note-prose { min-width: 0; max-width: 82ch; font-size: .95rem; line-height: 1.85; overflow-wrap: anywhere; }
-.stock-note .note-prose:empty { display: none; }
-.stock-note .note-plain { white-space: pre-wrap; }
-.note-prose :is(h1, h2, h3, h4, h5, h6) { margin: 1.05rem 0 .4rem; color: var(--ink); font-size: 1rem; line-height: 1.5; font-weight: 700; }
-.note-prose :is(h1, h2) { font-size: 1.1rem; }
-.note-prose :is(p, ul, ol, blockquote, pre, table) { margin: 0 0 .7rem; }
-.note-prose :is(ul, ol) { padding-left: 1.45rem; }
-.note-prose li + li { margin-top: .2rem; }
-.note-prose blockquote { border-left: 3px solid #93b8ad; padding: .35rem .8rem; background: var(--wash); color: var(--muted); }
-.note-prose hr { margin: 1rem 0; border: 0; border-top: 1px solid var(--line); opacity: 1; }
-.note-prose pre, .note-prose code { background: var(--wash); color: #305c56; border-radius: 4px; }
-.note-prose code { padding: .05em .3em; }
-.note-prose pre { max-width: 100%; padding: .7rem .9rem; overflow: auto; }
-.note-prose pre code { padding: 0; }
-.note-prose table { display: block; width: max-content; max-width: 100%; overflow-x: auto; border-collapse: collapse; font-size: .9em; }
-.note-prose th, .note-prose td { padding: .35rem .75rem; border: 1px solid var(--line); text-align: start; }
-.note-prose th { color: var(--ink); background: var(--wash); }
-.note-prose img { max-width: 100%; height: auto; }
-.note-prose > :first-child { margin-top: 0; }
-.note-prose > :last-child, .note-prose blockquote > :last-child { margin-bottom: 0; }
-
 .stock-note .note-composer { padding: 1rem var(--pad) 1.2rem; background: var(--wash); border-top: 1px solid var(--line); border-radius: 0 0 14px 14px; overflow-anchor: none; }
 .stock-note .note-compose-box:focus-within { border-color: var(--accent); box-shadow: 0 0 0 2px #1768601a; }
 .stock-note .note-compose-box textarea { border: 0; border-radius: inherit; background: transparent; outline: 0; }
