@@ -159,4 +159,9 @@ def analyze(code, daily, hours, quarters, *, session_report=False):
                                "60min": [_candle(b, b["ma55"]) for b in h[max(0, j - 2):j + 1]]},
                "last_matched_today": matched_today,
                "signals": [{"basis": e["basis"], "evidence": e["evidence"], "levels": e["levels"]} for e in events]}
+    if session_report:
+        summary["pending"] = {
+            basis: {"breakout": _candle(setup["break"], setup["break"]["ma55"]),
+                    "pullback": _candle(setup["pull"], setup["pull_line"]) if setup["pull"] else None}
+            for basis, setup in setups.items() if setup}
     return {"as_of": tip, "events": events, "summary": summary}

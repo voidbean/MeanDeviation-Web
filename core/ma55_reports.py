@@ -123,8 +123,10 @@ def read(path, day=None):
         entry["issues"] = list(con.execute("""SELECT reason,COUNT(*) FROM stocks WHERE day=?
             AND state IN ('excluded','missing') GROUP BY reason ORDER BY COUNT(*) DESC""", (row["day"],)))
         groups = {g: [] for g in GROUPS}
-        for c, name, payload in con.execute("SELECT code,name,candidate FROM stocks WHERE day=? AND candidate IS NOT NULL", (row["day"],)):
+        for c, name, payload in con.execute("""SELECT code,name,candidate FROM stocks
+                WHERE day=? AND state='checked' AND candidate IS NOT NULL""", (row["day"],)):
             r = json.loads(payload)
+            r.pop("evidence", None)  # do not carry thousands of stocks' detailed bars into the HTML list
             groups[r["group"]].append(dict(r, code=c, name=name))
         for group, rows in groups.items():
             rows.sort(key=lambda r: (abs(r["gap"]) if group == "near" else 0, r["code"]))

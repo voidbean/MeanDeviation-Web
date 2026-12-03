@@ -105,15 +105,45 @@ class ResearchDeskInteractionTests(unittest.TestCase):
 
         s = dict(name="主板样本",code="600000.SH",close=10,ma_day=10,ma60=9.9,ma15=9.8,
                  states={"60min":"等待新突破","15min":"等待新突破"}, reasons=["60分钟波段 11:00 确认"])
-        self.open("ma55_report", selected="2026-12-03", dates=["2026-12-03"], scope_label="沪深主板",
+        self.open("ma55_report", selected="2026-12-03", dates=["2026-12-03"], scope_label="沪深主板", max_picks=5,
                   entry=dict(day="2026-12-03",stamp="12-03 20:30",state="running",total=100,
                              counts={"checked":1,"todo":99},scope={"创业板":200},issues=[],
                              groups={"confirmed":[s],"pending_setup":[],"near":[]}))
         expect(self.page.get_by_role("row",name="主板样本",exact=False)).to_contain_text("11:00 确认")
         expect(self.page.get_by_role("link",name="双跌停日报")).to_have_attribute("href","/limit-down")
         expect(self.page.get_by_text("尚未扫描",exact=True)).to_be_visible()
-        self.assertEqual(self.page.locator("form[method=post]").count(),0)
+        self.assertEqual(self.page.locator("form[method=post]").count(), 1)
+        expect(self.page.locator("form[method=post]")).to_have_attribute("action", "/ma55-report/analyze")
+        expect(self.page.get_by_role("button", name="开始分析")).to_be_disabled()
         self.assertTrue(self.page.evaluate("document.documentElement.scrollWidth <= innerWidth"))
+
+    def test_ma55_cross_group_picks_submit_only_chosen_codes_and_the_displayed_day(self):
+        from playwright.sync_api import expect
+
+        page, day = self.page, "2026-12-03"
+        rows = [dict(code=f"60000{i}.SH", name=f"样本{i}", close=10, ma_day=9, ma60=10, ma15=9,
+                     states={"60min":"等确认","15min":"等确认"}, reasons=[]) for i in range(6)]
+        posts = []
+        page.on("request", lambda r: posts.append(r) if r.method == "POST" else None)
+        self.open("ma55_report", selected=day, dates=[day], max_picks=5, entry=dict(
+            day=day, state="complete", total=6, counts={"checked":6}, scope={}, issues=[],
+            groups={"confirmed":rows[:2], "pending_setup":rows[2:4], "near":rows[4:]}))
+        boxes, submit = page.get_by_role("checkbox"), page.get_by_role("button", name="开始分析")
+        expect(submit).to_be_disabled()
+        for i in range(5):
+            boxes.nth(i).check()
+        expect(boxes.nth(5)).to_be_disabled()
+        for i in (0, 2, 3):
+            boxes.nth(i).uncheck()
+        expect(boxes.nth(5)).to_be_enabled()
+        expect(page.get_by_text("已选 2 / 5")).to_be_visible()
+        page.locator("#scan-date").fill("2026-12-01")  # date picker edits have not loaded a different report
+        self.assertEqual(posts, [])
+        page.route("**/ma55-report/analyze", lambda r: r.fulfill(content_type="text/html", body="ok"))
+        with page.expect_request("**/ma55-report/analyze"):
+            submit.click()
+        self.assertEqual(len(posts), 1)
+        self.assertEqual(parse_qs(posts[0].post_data), {"day":[day], "codes":[rows[i]["code"] for i in (1, 4)]})
 
     def test_watchlist_filter_and_keyboard_sort_keep_stock_targets(self):
         from playwright.sync_api import expect

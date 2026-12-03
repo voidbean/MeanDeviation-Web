@@ -8,6 +8,7 @@ import httpx
 from openai import BadRequestError, OpenAI
 
 from services import ai
+from services import ma55_review as review
 
 
 CHAT_REPLY = {"choices": [{"finish_reason": "stop", "message": {"role": "assistant", "content": "完成"}}]}
@@ -87,6 +88,28 @@ class OpenAIRequestTests(unittest.TestCase):
         with patch.object(ai, "execute_tool") as tool, self.assertRaisesRegex(RuntimeError, "max_output_tokens"):
             ai.call_ai_model_with_tools("规则", "分析")
         tool.assert_not_called()
+
+    def test_dated_agent_tool_roundtrip_on_both_openai_apis(self):
+        code = "600000.SH"
+        args = json.dumps({"ts_code":code})
+        for model in ("gpt-6.2-astra", "legacy"):
+            with self.subTest(model=model), patch.object(ai._cfg, "OPENAI_MODEL", model), patch.object(ai, "execute_tool") as live:
+                self.requests.clear()
+                if model == "legacy":
+                    call = {"id":"call_1", "type":"function", "function":{"name": review.TOOL, "arguments":args}}
+                    self.replies.extend([(200, {"choices":[{"finish_reason":"tool_calls", "message":{
+                        "role":"assistant", "tool_calls":[call]}}]}), (200, CHAT_REPLY)])
+                else:
+                    call = dict(CALL, name=review.TOOL, arguments=args)
+                    self.replies.extend((200, {"status":"completed", "output":v}) for v in ([REASONING, call], [TEXT]))
+                item = dict(code=code, name="沪股", group="near", as_of="2026-12-02 15:00:00")
+                self.assertIn("完成", review.analyze(item, "openai"))
+                first, last = (body for _, body in self.requests)
+                [tool] = first["tools"]
+                self.assertEqual(tool.get("function", tool)["name"], review.TOOL)
+                output = last["messages"][-1]["content"] if model=="legacy" else last["input"][-1]["output"]
+                self.assertEqual(json.loads(output)["summary"]["as_of"], item["as_of"])
+                live.assert_not_called()
 
     def test_legacy_tools_keep_chat_and_old_limit(self):
         for model in ("legacy", "gpt-6.2-astra-custom"):

@@ -762,7 +762,7 @@ def execute_tool(tool_name: str, tool_args: dict) -> str:
 
 # ── AI provider 工具格式构建器 ────────────────────────────────────────────────
 
-def _build_claude_tools() -> list:
+def _build_claude_tools(definitions=TOOL_DEFINITIONS) -> list:
     return [
         {
             "name": t["name"],
@@ -773,11 +773,11 @@ def _build_claude_tools() -> list:
                 "required": t["required"],
             },
         }
-        for t in TOOL_DEFINITIONS
+        for t in definitions
     ]
 
 
-def _build_openai_tools() -> list:
+def _build_openai_tools(definitions=TOOL_DEFINITIONS) -> list:
     return [
         {
             "type": "function",
@@ -791,14 +791,14 @@ def _build_openai_tools() -> list:
                 },
             },
         }
-        for t in TOOL_DEFINITIONS
+        for t in definitions
     ]
 
 
-def _build_gemini_tools():
+def _build_gemini_tools(definitions=TOOL_DEFINITIONS):
     from google.generativeai import protos
     declarations = []
-    for t in TOOL_DEFINITIONS:
+    for t in definitions:
         props = {
             param_name: protos.Schema(
                 type=protos.Type.STRING,

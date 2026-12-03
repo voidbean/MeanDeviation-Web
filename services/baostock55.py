@@ -227,4 +227,10 @@ def inspect_stock(feed, code, days, raw_close, cache=None):
     candidate = dict(group=group, reasons=reasons+pending, close=s["close"], ma60=s["ma55_60min"],
                      ma15=s["ma55_15min"], ma_day=fmean(b["close"] for b in d[-55:]), gap=gap,
                      states=s["states"], as_of=s["as_of"])
+    # The rolling windows will advance. Freeze the evidence *with* this candidate,
+    # including the prior day background used at trigger time, not today's daily MA.
+    candidate["evidence"] = {k: s[k] for k in ("daily", "hour_as_of", "recent_bars", "signals", "pending", "vwap_reference")}
+    mean_volume = fmean(b["volume"] for b in d[-6:-1])
+    candidate["evidence"]["daily_at_close"] = dict(d[-1], prior_5d_mean_volume=mean_volume,
+                                                    volume_ratio=d[-1]["volume"] / mean_volume)
     return candidate, fresh

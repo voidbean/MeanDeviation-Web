@@ -1,0 +1,31 @@
+{% extends '_desk_base.html' %}
+{% set nav_key = 'limit_down' %}{% set subpage = true %}{% set ma55_tab = true %}{% set use_markdown = true %}
+{% set folio = '05 / AFTER THE CLOSE' %}{% set page_title = '55 战法 · Agent 复核' %}
+{% set page_intro = day ~ ' 收盘存档。逐只复核日线背景、60 分钟波段与 15 分钟形态。' %}
+{% block content %}
+<div class="desk-actions mb-3">
+    <a href="/ma55-report?day={{ day }}#review-picks">← 返回这期日报勾选股票</a>
+    <a href="/ma55-report/reviews?day={{ day }}">查看本期全部复核</a>
+</div>
+{% if error %}<p role="alert" class="alert alert-warning">{{ error }}</p>
+{% elif not rows %}<p class="desk-empty">尚无复核结果。请回到这期日报，勾选候选股后点「开始分析」。</p>
+{% else %}
+{% if active %}<p role="status">正在逐只复核。页面每 8 秒更新；关掉页面不影响后台处理，刷新不会重复调用。</p>{% endif %}
+{% for r in rows %}
+<section class="card mb-3"><div class="card-header desk-toolbar">
+    <h2>{{ r.name or '简称待核' }} <small class="desk-stock-code">{{ r.code }}</small></h2>
+    <small>{{ r.provider }} · {{ {'working':'排队或分析中','done':'已完成','failed':'未完成','interrupted':'上次任务中断'}[r.state] }}</small>
+</div><div class="card-body">
+    <p class="text-muted small">{{ '依据：本期冻结的日线背景、60 / 15 分钟收线和形态记录。' if r.full_evidence else '依据：旧日报只有收盘均线、状态和入选理由；未用后来的行情补写分段量价。' }}</p>
+    {% if r.state == 'done' %}<div class="note-prose note-plain" data-note-markdown>{{ r.body }}</div>
+    {% elif r.state == 'working' %}<p class="mb-0">已提交，等待这只股票的分析。</p>
+    {% else %}<p>{{ r.body if r.state == 'failed' else '服务中断，未保存完整复核。' }}</p>
+    <form method="post" action="/ma55-report/analyze">
+        <input type="hidden" name="day" value="{{ day }}"><input type="hidden" name="codes" value="{{ r.code }}">
+        <button class="btn btn-sm btn-outline-primary">重试 {{ r.code }}</button>
+    </form>{% endif %}
+</div></section>
+{% endfor %}
+{% endif %}
+{% endblock %}
+{% block scripts %}{% if active %}<script>setTimeout(() => location.reload(), 8000);</script>{% endif %}{% endblock %}

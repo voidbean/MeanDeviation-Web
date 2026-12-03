@@ -93,6 +93,15 @@ class StrategyTests(unittest.TestCase):
                          sum(r["volume"] for r in w["15min"][-16:-10]))
         self.assertEqual(c["as_of"], DAY+" 15:00:00")
         self.assertNotAlmostEqual(c["ma_day"], evt["evidence"]["daily"]["ma55"])
+        evidence = c["evidence"]
+        self.assertEqual(evidence["daily"]["as_of"], DAYS[-2])
+        self.assertEqual(evidence["daily_at_close"]["time"], DAY)
+        self.assertEqual(evidence["daily_at_close"]["volume_ratio"],
+                         self.feed.rows["D"][-1]["volume"] / self.feed.rows["D"][-2]["volume"])
+        self.assertEqual(evidence["signals"], session["summary"]["signals"])
+        self.assertEqual(evidence["signals"][0]["evidence"]["confirmation"]["time"], DAY + " 11:00:00")
+        self.assertEqual(evidence["recent_bars"]["60min"][-1]["time"], c["as_of"])
+        self.assertNotIn("pending", analyze(*args)["summary"])  # report-only enrichment
 
     def test_incremental_equals_cold_and_rebases_prior_minutes(self):
         _, old = bao.inspect_stock(self.feed, A, DAYS[:-1], 10.)
@@ -139,6 +148,11 @@ class StrategyTests(unittest.TestCase):
         c, _ = bao.inspect_stock(self.feed, A, DAYS, 10.4)
         self.assertEqual(c["group"], "pending_setup")
         self.assertIn("60分钟波段：已突破，等缩量回踩", c["reasons"])
+        pending = c["evidence"]["pending"]["60min"]
+        self.assertEqual(pending["breakout"]["time"], c["as_of"])
+        self.assertGreater(pending["breakout"]["ratio"], 1)
+        self.assertIsNone(pending["pullback"])
+        self.assertEqual(c["evidence"]["signals"], [])
 
 
 class UniverseTests(unittest.TestCase):

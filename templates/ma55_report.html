@@ -31,18 +31,55 @@
     {% if entry.note %}<p class="mb-1">{{ entry.note }}</p>{% endif %}
     {% if entry.issues %}<details><summary>待核 / 不适用原因</summary><ul>{% for reason,n in entry.issues %}<li>{{ reason }}：{{ n }} 只</li>{% endfor %}</ul></details>{% endif %}
 </div></section>
+{% set has_candidates = entry.groups.confirmed or entry.groups.pending_setup or entry.groups.near %}
+{% if has_candidates %}
+<section class="card mb-3" id="review-picks"><div class="card-body">
+    <form id="ma55-picks" method="post" action="/ma55-report/analyze" class="desk-toolbar" data-limit="{{ max_picks }}">
+        <input type="hidden" name="day" value="{{ entry.day }}">
+        <div><strong>55 战法 · Agent 复核</strong>
+        <p class="small mb-0">从下面三个分组勾选 1–{{ max_picks }} 只，按本期收盘证据逐只分析。点击后才调用当前 AI（{{ ai_provider }}），按现有模型计费。</p></div>
+        <div class="desk-actions">
+            <span id="pick-count" aria-live="polite">已选 0 / {{ max_picks }}</span>
+            <button type="submit" class="btn btn-sm btn-primary">开始分析</button>
+            <a href="/ma55-report/reviews?day={{ entry.day }}">查看本期复核结果</a>
+        </div>
+    </form>
+</div></section>
+{% endif %}
 {% for key,title,description in [('confirmed','当日已确认','当天曾走完三步，以标注的确认时间为准；不代表到收盘仍是同一形态。'),('pending_setup','突破后待确认','已放量突破，收盘时仍在等缩量回踩或 15 分钟收阳。'),('near','临近小时 MA55','收盘在小时 MA55 下方 2% 以内（含触线），只作观察，不算突破。')] %}
 {% set rows=entry.groups[key] %}
 <section class="card mb-3"><div class="card-header desk-toolbar"><h2>{{ title }}</h2><small>已核对中 {{ rows|length }} 只</small></div>
 <div class="card-body"><p class="text-muted small">{{ description }}</p>
 {% if rows %}<div class="table-responsive"><table class="table table-sm align-middle"><thead><tr>
-<th>股票</th><th>收盘</th><th>日 MA55</th><th>60 分钟 MA55</th><th>15 分钟 MA55</th><th>盘后复核依据</th></tr></thead><tbody>
-{% for r in rows %}<tr><th scope="row">{{ r.name or '简称待核' }}<br><span class="desk-stock-code">{{ r.code }}</span></th>
+<th>股票 / 勾选复核</th><th>收盘</th><th>日 MA55</th><th>60 分钟 MA55</th><th>15 分钟 MA55</th><th>盘后复核依据</th></tr></thead><tbody>
+{% for r in rows %}<tr><th scope="row"><label><input form="ma55-picks" type="checkbox" name="codes" value="{{ r.code }}">
+    {{ r.name or '简称待核' }}<br><span class="desk-stock-code">{{ r.code }}</span></label></th>
 {% for v in [r.close,r.ma_day,r.ma60,r.ma15] %}<td>{{ '%.2f'|format(v) }}</td>{% endfor %}
 <td>{% for text in r.reasons %}<div>{{ text }}</div>{% endfor %}<small class="text-muted">收盘状态：小时 {{ r.states['60min'] }}；15 分钟 {{ r.states['15min'] }}</small></td>
 </tr>{% endfor %}</tbody></table></div>
 {% else %}<p class="desk-empty mb-0">{{ '本期已核范围内未发现。' if entry.state=='complete' else '已核对部分暂未发现，不代表所选范围无信号。' }}</p>{% endif %}
 </div></section>{% endfor %}
+{% if has_candidates %}<p><a href="#review-picks">返回勾选区，开始分析 ↑</a></p>{% endif %}
 <p class="text-muted small">表中均线截至所选日期 15:00，日内规则只用前一交易日背景。量比为各自前 5 个交易日同时段均量的倍数。未自动订阅、下单或发送盘中提醒。</p>
 {% endif %}
+{% endblock %}
+{% block scripts %}
+<script>
+(() => {
+    const form = document.getElementById('ma55-picks');
+    if (!form) return;
+    const boxes = Array.from(document.querySelectorAll('input[form="ma55-picks"][name="codes"]'));
+    const limit = Number(form.dataset.limit), button = form.querySelector('button');
+    function update() {
+        const count = boxes.filter(b => b.checked).length;
+        document.getElementById('pick-count').textContent = '已选 ' + count + ' / ' + limit;
+        button.disabled = !count || count > limit;
+        for (const b of boxes) b.disabled = !b.checked && count >= limit;
+    }
+    for (const b of boxes) b.addEventListener('change', update);
+    form.addEventListener('submit', () => { button.disabled = true; });
+    window.addEventListener('pageshow', update);
+    update();
+})();
+</script>
 {% endblock %}

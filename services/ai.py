@@ -6,11 +6,13 @@ import json
 import re
 import sqlite3
 import time
+from typing import Callable, NamedTuple
 
 import core.config as _cfg
 from core.config import DB_PATH, logger
 from services.tushare_tools import (
     MAX_TOOL_ROUNDS,
+    TOOL_DEFINITIONS,
     execute_tool,
     _build_claude_tools,
     _build_openai_tools,
@@ -96,11 +98,18 @@ def _openai_chat(client, **kwargs):
     return create(model=model, max_completion_tokens=limit, **kwargs)
 
 
-def _responses_tool_events(client, system_prompt, messages):
+class AgentTools(NamedTuple):
+    """Request-local capabilities; never patch the tool registry shared with other chats."""
+    definitions: list
+    execute: Callable[[str, dict], str]
+
+
+def _responses_tool_events(client, system_prompt, messages, toolset=None):
     """通过 Responses API 调用工具，在各轮之间回传推理上下文和工具结果。"""
+    active = toolset or AgentTools(TOOL_DEFINITIONS, execute_tool)
     history = list(messages)
     tools = [{"type": "function", **tool["function"], "strict": False}
-             for tool in _build_openai_tools()]
+             for tool in _build_openai_tools(active.definitions)]
     for round_no in range(1, MAX_TOOL_ROUNDS + 1):
         yield "progress", f"AI 第 {round_no} 轮推理中，请稍候…"
         resp = client.responses.create(
@@ -127,7 +136,7 @@ def _responses_tool_events(client, system_prompt, messages):
             yield "progress", f"正在获取数据：{call.name}…"
             history.append({
                 "type": "function_call_output", "call_id": call.call_id,
-                "output": execute_tool(call.name, json.loads(call.arguments)),
+                "output": active.execute(call.name, json.loads(call.arguments)),
             })
 
 
@@ -168,8 +177,10 @@ def _load_ai_conversation(session_id: str) -> list:
 
 # ── 带工具的同步调用 ──────────────────────────────────────────────────────────
 
-def call_ai_model_with_tools(system_prompt: str, user_prompt: str) -> str:
-    provider = _cfg.AI_PROVIDER
+def call_ai_model_with_tools(system_prompt: str, user_prompt: str, *, toolset: AgentTools | None = None,
+                             provider: str | None = None) -> str:
+    provider = provider or _cfg.AI_PROVIDER
+    active = toolset or AgentTools(TOOL_DEFINITIONS, execute_tool)
 
     if provider == "claude":
         import anthropic
@@ -177,7 +188,7 @@ def call_ai_model_with_tools(system_prompt: str, user_prompt: str) -> str:
         if _cfg.CLAUDE_BASE_URL:
             kwargs["base_url"] = _cfg.CLAUDE_BASE_URL
         client = anthropic.Anthropic(**kwargs)
-        claude_tools = _build_claude_tools()
+        claude_tools = _build_claude_tools(active.definitions)
         system_blocks = _claude_system_blocks(system_prompt)
         messages = [{"role": "user", "content": user_prompt}]
         for _round in range(MAX_TOOL_ROUNDS):
@@ -198,7 +209,7 @@ def call_ai_model_with_tools(system_prompt: str, user_prompt: str) -> str:
                 tool_results = []
                 for block in response_content:
                     if block.type == "tool_use":
-                        result_str = execute_tool(block.name, block.input)
+                        result_str = active.execute(block.name, block.input)
                         tool_results.append({
                             "type": "tool_result",
                             "tool_use_id": block.id,
@@ -206,19 +217,23 @@ def call_ai_model_with_tools(system_prompt: str, user_prompt: str) -> str:
                         })
                 messages.append({"role": "user", "content": tool_results})
             else:
+                if toolset:
+                    raise RuntimeError("AI 未完成复核")
                 if not response_content:
                     return "AI model returned no content."
                 return "".join(b.text for b in response_content if hasattr(b, "text"))
         logger.warning("claude tool_use exceeded MAX_TOOL_ROUNDS=%d", MAX_TOOL_ROUNDS)
+        if toolset:
+            raise RuntimeError("AI 工具轮数耗尽")
         return "".join(b.text for b in (resp.content or []) if hasattr(b, "text"))
 
     elif provider == "openai":
         client = _make_openai_client(timeout=180.0)
         if _uses_responses_for_tools(_cfg.OPENAI_MODEL):
             messages = [{"role": "user", "content": user_prompt}]
-            return next(text for event, text in _responses_tool_events(client, system_prompt, messages)
+            return next(text for event, text in _responses_tool_events(client, system_prompt, messages, active)
                         if event == "done")
-        openai_tools = _build_openai_tools()
+        openai_tools = _build_openai_tools(active.definitions)
         messages = [
             {"role": "system", "content": system_prompt},
             {"role": "user",   "content": user_prompt},
@@ -233,6 +248,8 @@ def call_ai_model_with_tools(system_prompt: str, user_prompt: str) -> str:
             logger.info("openai tool_use round=%d finish_reason=%s", _round, choice.finish_reason)
             _log_openai_cache(f"openai tool_use round={_round}", resp)
             if choice.finish_reason == "length":
+                if toolset:
+                    raise RuntimeError("AI 复核正文被截断")
                 logger.warning("openai tool_use truncated by OPENAI_MAX_TOKENS=%d", _cfg.OPENAI_MAX_TOKENS)
                 return choice.message.content or ""
             if choice.finish_reason == "stop":
@@ -242,18 +259,22 @@ def call_ai_model_with_tools(system_prompt: str, user_prompt: str) -> str:
                 messages.append(msg.model_dump())
                 for tc in msg.tool_calls:
                     args = json.loads(tc.function.arguments)
-                    result_str = execute_tool(tc.function.name, args)
+                    result_str = active.execute(tc.function.name, args)
                     messages.append({"role": "tool", "tool_call_id": tc.id, "content": result_str})
             else:
+                if toolset:
+                    raise RuntimeError("AI 未完成复核")
                 return choice.message.content or ""
         logger.warning("openai tool_use exceeded MAX_TOOL_ROUNDS=%d", MAX_TOOL_ROUNDS)
+        if toolset:
+            raise RuntimeError("AI 工具轮数耗尽")
         return resp.choices[0].message.content or ""
 
     elif provider == "gemini":
         import google.generativeai as genai
         from google.generativeai import types as genai_types
         genai.configure(api_key=_cfg.GEMINI_API_KEY)
-        gemini_tool = _build_gemini_tools()
+        gemini_tool = _build_gemini_tools(active.definitions)
         model = genai.GenerativeModel(
             model_name=_cfg.GEMINI_MODEL,
             system_instruction=system_prompt,
@@ -269,11 +290,13 @@ def call_ai_model_with_tools(system_prompt: str, user_prompt: str) -> str:
             fc_parts = [p for p in resp.parts if p.function_call.name]
             logger.info("gemini tool_use round=%d fc_count=%d", _round, len(fc_parts))
             if not fc_parts:
+                if toolset and resp.candidates[0].finish_reason.name != "STOP":
+                    raise RuntimeError("AI 未完成复核")
                 return resp.text
             fn_responses = []
             for part in fc_parts:
                 fc = part.function_call
-                result_str = execute_tool(fc.name, dict(fc.args))
+                result_str = active.execute(fc.name, dict(fc.args))
                 fn_responses.append(
                     genai.protos.Part(function_response={"name": fc.name, "response": {"result": result_str}})
                 )
@@ -283,6 +306,8 @@ def call_ai_model_with_tools(system_prompt: str, user_prompt: str) -> str:
                 request_options={"timeout": 180},
             )
         logger.warning("gemini tool_use exceeded MAX_TOOL_ROUNDS=%d", MAX_TOOL_ROUNDS)
+        if toolset:
+            raise RuntimeError("AI 工具轮数耗尽")
         return resp.text
 
     else:

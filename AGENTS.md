@@ -86,6 +86,8 @@ Jinja2 entry template for the stock dashboard. The stock research notebook uses 
 ### After-close MA55 report
 `services/ma55_scan.py` runs in a separate POSIX child of the Web lifespan. It freezes the permitted Tushare roster, verified exchange calendar and raw closing anchors; BaoStock anonymously supplies all three qfq price series. Keep its single-session lock, quota, checkpoints and read-only `/ma55-report` archive separate from the Eastmoney live subscriptions and the double limit-down job. Main boards only by default; ChiNext/STAR are opt-ins, never include BJ. See `docs/ma55-after-close.md`.
 
+Only POST `/ma55-report/analyze` starts the optional per-candidate Agent. Validate the entire selection against the displayed trading day's checked candidates. Its request-local tool reads only the frozen candidate, not rolling minute windows, live MA55 subscriptions or general stock tools. GET results and repeat visits never start a model call. Completed reviews are keyed by report day and code.
+
 ### `fetch_history.py`
 Standalone script (not imported by `app.py`) — pulls daily OHLC from Tushare Pro and upserts into `daily_records`. Run manually or via cron.
 
